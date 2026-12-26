@@ -1,10 +1,17 @@
-# Grassrivers Lifestyle · 0.2 alpha
+# Grassrivers Lifestyle · 0.2.1 alpha
 
 Mod Luau pour le mode histoire hors ligne. Cible technique GTA VI 1.0.2.1 avec VISE, GameUI, stockage et accès au portefeuille. Tests simulés uniquement. Compatibilité VODKA et Bogdy non vérifiée.
 
+## Dépannage du menu en 0.2.1
+
+1. Remplace le fichier `grassrivers_lifestyle.luau` dans le dossier des scripts VISE actifs. Garde une seule copie et conserve le dossier .data. Redémarre le jeu. Teste à pied, au sec, hors mission et hors cinématique.
+2. Appuie sur **P**. Pour essayer directement la liste native, appuie sur **F10** depuis le menu fermé. Si la liste native est indisponible, le script essaie la surcouche. Sur PlayStation, maintiens L1 et presse droite sur la croix directionnelle.
+3. Si disponible, passe par **VISE → Extensions & Custom Menus → Grassrivers Lifestyle → Ouvrir les logements**. Les extensions nécessitent `scripts/lib/menu_bridge.luau` et la liste native utilise `scripts/lib/list_menu_helpers.luau` de la distribution VISE. La liste utilise les commandes de sélection du jeu.
+4. Si rien ne s'affiche, cherche `Grassrivers` et `grassrivers_lifestyle.luau` dans `vise.log`. Vérifie que le démarrage mentionne **0.2.1**. Une ligne `input=P`, `input=F10` ou `input=LB+RIGHT` confirme la détection. Les indicateurs overlay et list signalent la disponibilité apparente des deux affichages. Si aucune ligne n’apparaît, vérifie le chargement du script et les erreurs Luau. Une erreur d'horloge peut suspendre le décompte des loyers.
+
 ## Menu rapide
 
-À pied et hors mission, appuie sur **P** pour ouvrir Grassrivers Lifestyle. Le panneau nécessite la surcouche VISE active. Pour mettre à jour la version 0.1, remplace uniquement le script en conservant son nom et tes données.
+À pied et hors mission, appuie sur **P** pour ouvrir Grassrivers Lifestyle. Si la surcouche est absente ou sans dimensions valides, le script essaie la liste native. Pour mettre à jour une ancienne version, remplace uniquement le script en conservant son nom et tes données.
 
 | Commande | Clavier | Manette |
 | --- | --- | --- |

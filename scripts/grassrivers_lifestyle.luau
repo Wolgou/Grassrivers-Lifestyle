@@ -1,4 +1,4 @@
--- Grassrivers Lifestyle 0.2 | VISE Luau | Solo
+-- Grassrivers Lifestyle 0.2.1 | VISE Luau | Solo
 local homes={
     {"Cabane sur pilotis",15000,150},
     {"Mobil-home",8000,80},
@@ -541,14 +541,46 @@ local edit=false
 -- Standalone browser. Native groups and this panel never consume the same input.
 local MENU_KEY="P"
 local panel
+local list,bridge,request,preferList,openedList
+local function releaseList()
+    if openedList then
+        openedList=nil
+        pcall(list.close)
+    end
+end
+local function installAccess()
+    local ok,mod=pcall(function() return require("list_menu_helpers") end)
+    if ok and type(mod)=="table" and mod.open and mod.close and mod.update then list=mod end
+    if not vise.menu or not vise.menu.sync or not vise.menu.poll_cmd then return end
+    local b=require("menu_bridge").new()
+    local entry=b:add_menu("grassrivers_lifestyle","Grassrivers Lifestyle","Logements et activites")
+    entry:add_action("open","Ouvrir les logements","Fermer le menu VISE apres selection.",function() request="Extensions" end)
+    entry:add_action("diagnostic","Diagnostic","Voir les lignes Grassrivers de vise.log.",function() request="Diagnostic" end)
+    b:sync(true)
+    bridge=b
+end
+local installed,problem=pcall(installAccess)
+if not installed then vise.log("[Grassrivers] Extensions: "..tostring(problem)) end
 local function pad(key)
     return vise.input.pad_just_pressed and vise.input.pad_just_pressed(key)
 end
 local function displayReady()
     local u=vise.ui
-    return u and u.draw_rect and u.draw_text and u.viewport_size and (not u.available or u.available())
+    if not (u and u.draw_rect and u.draw_text and u.viewport_size) then return false end
+    if u.available and not u.available() then return false end
+    local w,h=u.viewport_size()
+    return w and h and w>0 and h>0
+end
+local function overlay()
+    local ok,ready=pcall(displayReady)
+    return ok and ready
+end
+local function signal(msg)
+    log(msg)
+    if overlay() then pcall(vise.ui.draw_text,30,120,msg,1,1,1,1) end
 end
 local function hide()
+    releaseList()
     panel=nil
     confirm=nil
     cooldown=0.4
@@ -587,10 +619,10 @@ local function render(m,title,detail,rows,hint)
     line(122+count*32,"Haut/Bas   Entree / A   Retour / B   "..MENU_KEY.." Fermer")
     return true
 end
-local function browse(h,pos)
+local function browse(h,pos,event,index)
     close()
     local m=panel
-    if m.h~=h or not displayReady() then hide() return end
+    if m.h~=h then hide() return end
     local i,j=selected,point
     local p=state[i.."_"..j]
     local near=distance(pos,p)<2.1
@@ -669,6 +701,35 @@ local function browse(h,pos)
     local changed=m.stage~="spots" and m.signature and m.signature~=signature
     m.signature=signature
     if changed then m.row=1 end
+    if list and (preferList or not overlay()) then
+        if group then return end
+        if openedList and (openedList~=m or changed) then
+            releaseList()
+            return
+        end
+        if openedList and event=="back" then
+            releaseList()
+            back()
+            return
+        elseif openedList and event=="picked" then
+            releaseList()
+            if rows[index] then rows[index][2]() end
+            return
+        end
+        if not openedList then
+            local choices={}
+            for n,row in ipairs(rows) do choices[n]=row[1] end
+            if m.stage=="spots" then
+                -- Keep labels stable until the list is reopened.
+                for n,name in ipairs(spots) do choices[n]=name..(state[i.."_"..n] and "" or " / A placer") end
+            elseif confirm then choices[2]="Confirmer : "..confirm.label end
+            local ok,shown,why=pcall(list.open,choices,{highlight=m.row})
+            if ok and shown then openedList=m preferList=true return end
+            preferList=false
+            signal("Liste native indisponible : "..tostring(why or shown))
+        else return end
+    end
+    if not overlay() then hide() signal("Affichage absent : verifier VISE et list_menu_helpers") return end
     local key=vise.input.just_pressed
     if key(8) or key(27) or pad("B") then back() return end
     if key(38) or pad("DPAD_UP") then m.row=m.row-1
@@ -679,37 +740,83 @@ local function browse(h,pos)
     if key(13) or pad("A") then rows[m.row][2]() end
 end
 
+local clockError
+local function sampleInput()
+    local input=vise.input
+    local key=input.just_pressed
+    if key(MENU_KEY) or (MENU_KEY=="P" and key(0x50)) then return MENU_KEY end
+    if key("F10") then return "F10" end
+    if input.pad_is_down then
+        local right=pad("DPAD_RIGHT")
+        local shoulder=pad("LB")
+        if (right and input.pad_is_down("LB")) or (shoulder and input.pad_is_down("DPAD_RIGHT")) then
+            return "LB+RIGHT"
+        end
+    end
+end
 local function tick(dt)
     dt=math.min(1,math.max(0,dt))
     cooldown=math.max(0,cooldown-dt)
     ttl=math.max(0,ttl-dt)
-    if not N.available() then panel=nil confirm=nil close() lastHour=nil return end
+    if bridge then
+        local ok,err=pcall(function() bridge:poll() end)
+        if not ok then bridge=nil log("Extensions : "..tostring(err)) end
+    end
+    local source=request or sampleInput()
+    request=nil
+    if source then
+        vise.log("[Grassrivers] input="..source.." overlay="..tostring(overlay()).." list="..tostring(list~=nil))
+    end
+    local event,index
+    if list then
+        local ok,e,n=pcall(list.update)
+        if ok then event,index=e,n
+        else releaseList() list=nil log("Liste native : "..tostring(e)) end
+    end
+    if not N.available() then
+        hide() close() lastHour=nil
+        if source then signal("Natives VISE indisponibles") end
+        return
+    end
     local h=player()
     local mission=ui.mission_flag and ui.mission_flag()
-    if h and not mission and not state.pending and call("CAMERA::IS_SCREEN_FADED_IN","->b") then clock() end
-    if not h or unsuitable(h) or mission
-        or not call("CAMERA::IS_SCREEN_FADED_IN","->b") or call("ANIMSCENE::_IS_CUTSCENE_PLAYING","->b") then
-        panel=nil close() confirm=nil
-        if task then task=nil end
+    local reason
+    if not h then reason="Personnage indisponible"
+    elseif mission then reason="Mission en cours"
+    elseif unsuitable(h) then reason="Se mettre a pied, au sec"
+    elseif not call("CAMERA::IS_SCREEN_FADED_IN","->b") then reason="Chargement en cours"
+    elseif call("ANIMSCENE::_IS_CUTSCENE_PLAYING","->b") then reason="Cinematique en cours" end
+    if h and not mission and not state.pending and call("CAMERA::IS_SCREEN_FADED_IN","->b") then
+        local ok,err=pcall(clock)
+        if not ok and clockError~=err then
+            clockError=err log("Horloge indisponible : "..tostring(err))
+        elseif ok then clockError=nil end
+    end
+    if reason then
+        if source then signal(reason) end
+        if panel then hide() end
+        close() confirm=nil task=nil
         flames(nil,dt)
         routine(nil,nil,dt)
         return
     end
-    local pos=coords(h)
     local pressed=vise.input.just_pressed
-    if not state.pending and (pressed(MENU_KEY) or (vise.input.pad_is_down and vise.input.pad_is_down("LB") and pad("DPAD_RIGHT"))) then
+    if source=="Diagnostic" then signal("Diagnostic VISE dans vise.log") return end
+    if source and not state.pending then
         edit=false
         close()
         if panel then hide()
-        elseif displayReady() then
+        else
             ttl=0
+            preferList=list and (source=="F10" or source=="Extensions" or not overlay())
             show("homes",selected,h)
-        else log("Overlay VISE indisponible") end
+        end
         return
     end
-    if pressed("F6") then panel=nil edit=not edit confirm=nil close() end
+    local pos=coords(h)
+    if pressed("F6") then releaseList() panel=nil edit=not edit confirm=nil close() end
     if state.pending then
-        panel=nil close() confirm=nil
+        releaseList() panel=nil close() confirm=nil
         flames(nil,dt)
         routine(nil,nil,dt)
         if pressed("F5") then recover() end
@@ -719,7 +826,7 @@ local function tick(dt)
         advance(h,pos,dt)
         flames(pos,dt)
         routine(h,pos,dt)
-        if panel then browse(h,pos)
+        if panel then browse(h,pos,event,index)
         elseif edit then
             close()
             if pressed("F1") then selected=selected%4+1 end
@@ -728,7 +835,7 @@ local function tick(dt)
             if pressed("F4") then gps(state[selected.."_"..point]) end
         elseif not state.pending then prompt(h,pos,dt) end
     end
-    if vise.ui and (not vise.ui.available or vise.ui.available()) then
+    if overlay() then
         if edit then
             vise.ui.draw_text(30,90,"F1 "..homes[selected][1].."  F2 "..spots[point].."  F3 Placer  F4 GPS  F6 Quitter",1,1,1,1)
         end
@@ -739,11 +846,12 @@ local previous
 vise.on_tick(function(dt)
     local ok,err=pcall(tick,dt)
     if not ok then
-        panel=nil confirm=nil close()
+        releaseList() panel=nil confirm=nil close()
         if previous~=err then log(tostring(err)) previous=err end
     else previous=nil end
 end)
 vise.on_unload(function(reason)
+    releaseList()
     close()
     if reason=="shutdown" or not N.available() then return end
     pcall(stop)
@@ -755,5 +863,6 @@ vise.on_unload(function(reason)
         if guest and guest.req then pcall(call,"VISE::_CREATE_RELEASE","u32->",guest.req) end
     end
 end)
-log("Grassrivers Lifestyle 0.2 | P : menu | F6 : editeur")
+log("Grassrivers Lifestyle 0.2.1 | P / F10 | F6 : editeur")
+vise.log("[Grassrivers] list="..tostring(list~=nil).." extensions="..tostring(bridge~=nil))
 

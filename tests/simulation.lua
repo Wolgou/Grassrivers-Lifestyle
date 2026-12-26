@@ -116,3 +116,42 @@ press("A") press("DPAD_DOWN",">  Lit")
 press("B") press(nil,"Mes logements")
 mission=true press(nil) mission=false press(nil) assert(#drawn==0)
 print("OK: keyboard, controller, placement, proximity, transaction cancellation, task interruption, mission exit")
+
+-- No overlay, or a zero-size viewport. Simulate VISE's optional native list.
+local choices,event,row,extension
+package.loaded.list_menu_helpers={
+    open=function(items) assert(#items<=12) choices=items return true end,
+    close=function() choices=nil end,
+    update=function()
+        local e,r=event,row
+        event,row=nil,nil
+        return e,r
+    end
+}
+vise.menu={sync=true,poll_cmd=true}
+package.loaded.menu_bridge={new=function()
+    return {add_menu=function() return {add_action=function(_,id,_,_,cb)
+        if id=="open" then extension=cb end
+    end} end,sync=function() return true end,poll=function() end}
+end}
+vise.ui=nil
+loadmod()
+step("P") step() assert(choices[1]:find("Cabane"))
+event,row="picked",2 step() step() assert(choices[1]=="Porte")
+event="back" step() step() assert(choices[1]:find("Cabane"))
+step("P") assert(not choices)
+vise.ui={viewport_size=function() return 0,0 end,draw_rect=function() end,draw_text=function() end}
+step(80) step() assert(choices) step(80)
+vise.input.pad_is_down=function(k) return k=="DPAD_RIGHT" end
+step("LB") step() assert(choices)
+mission=true step() assert(not choices)
+mission=false
+extension() step() step() assert(choices)
+step("F10") assert(not choices)
+vise.native.call=function(n,...)
+    if n=="CLOCK::GET_CLOCK_HOURS" then error("clock unavailable",0) end
+    return call(n,...)
+end
+loadmod() step("F10") step() assert(choices)
+step("P") assert(not choices)
+print("OK: native list, missing overlay, zero viewport, VK_P, reversed combo, Extensions, F10, clock error")
