@@ -245,6 +245,7 @@ for _,time in ipairs({12,23}) do
         math.random=function(n) if n==100 then return 1 end maxRoll=n return roll end
         data={hours=0,zone1={x=x,y=0,z=0}}
         loadmod() step()
+        if labels and labels[1]=="Lire la note" then choose("Continuer sans lire") step() step() end
         assert(labels and labels[1]=="Examiner")
         choose("Examiner")
         step() step() assert(labels and #labels==3)
@@ -260,3 +261,31 @@ local count=0
 for _ in pairs(titles) do count=count+1 end
 assert(count==15)
 print("OK: 15 distinct encounters, all day and night rolls")
+
+-- Edit a note, place it on the ground, read it, then reload the saved journal.
+data={hours=0}
+x=400 loadmod() step("F11")
+pick("Ecrire ou placer") pick("2 / La glaciere") pick("1 / ...")
+pick("abcdef") pick("b") pick("Valider : b")
+pick("Enregistrer et placer") pick("Confirmer ici")
+assert(data.lore2[1]=="b" and data.paper2.x==400)
+choose("Lire la note") step() assert(choices[1]=="b")
+pick("Refermer") assert(data.found2.lines[1]=="b")
+x=480 loadmod() step("F11") pick("Carnet des") pick("2 / La glaciere")
+step() assert(choices[1]=="b")
+pick("Refermer") step("F11")
+data={hours=0,zone1={x=x,y=0,z=0}}
+math.random=function(n) return 1 end
+hour=12 loadmod() step()
+choose("Lire la note") step()
+assert(choices[1]=="Le filet est encore dechire.")
+pick("Refermer") choose("Examiner") choose("Garder")
+assert(data.found1 and data.cargo1==1)
+math.random=rand
+print("OK: note editor, placement, reading, notebook reload and encounter continuation")
+data={hours=0} loadmod() step("F11") pick("Ecrire ou placer") pick("2 / La glaciere") pick("1 / ...")
+for _,k in ipairs({80,73,78,32,49,50,8,51}) do step(k) end
+step() step()
+pick("Valider : pin 13") pick("Enregistrer la note")
+assert(data.lore2[1]=="pin 13")
+print("OK: keyboard input including P, spaces, numbers and backspace")

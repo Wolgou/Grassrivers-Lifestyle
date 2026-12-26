@@ -1,4 +1,4 @@
--- Grassrivers Lifestyle 0.3.0 | VISE Luau | Solo
+-- Grassrivers Lifestyle 0.3.1 | VISE Luau | Solo
 local homes={
     {"Cabane sur pilotis",15000,150},
     {"Mobil-home",8000,80},
@@ -494,6 +494,7 @@ end
 
 -- Underground: editable story cards. See README for the field order.
 local underground={}
+local show
 do
 local stories={
     {"Le filet dechire","Un pecheur a remonte un sac scelle","Garder le sac","Rendre le filet",1,1,1,1,6,80},
@@ -615,7 +616,7 @@ function underground.tick(pos,dt,paused)
     end
     local b,d=nearest(pos)
     if scene then
-        scene.time=scene.time-dt
+        if not paused then scene.time=scene.time-dt end
         if scene.time<=0 or distance(pos,scene.p)>70 then finish() end
     elseif timer<=0 and not paused and d>6 and (state.nextEvent or 0)<=state.hours then
         timer=8
@@ -658,16 +659,51 @@ local function resolve(s,choice)
     end
     if change(patch) then finish() log(result) end
 end
+-- Editable note examples, indexed by story number. A saved note overrides these.
+local examples={
+    [1]={"Le filet est encore dechire.","Papa disait que les helices","ne laissent pas de traces droites.","Ce matin, le sac etait sec."},
+    [8]={"Deux coups de lampe, puis rien.","Si tu revois la lumiere verte,","reviens sans attendre Roy.","Il a vendu son bateau mardi."},
+    [12]={"Pour ma soeur.","La cle est dans le double fond.","Ne laisse personne te dire","que la maison etait vide."},
+}
+local noteId,noteDraft,reading,returnTo,bookPage,notePage=1,{},nil,nil,1,1
+local function noteName(id)
+    local c
+    if id<=15 then c=stories[id] else c=state["story"..(id-15)] end
+    return c and c[1] or ("Note libre "..(id-15))
+end
+local function noteLines(id)
+    local value=state["lore"..id]
+    if value~=nil then return value end
+    return examples[id]
+end
+local function reader(id,lines,title,origin,h,preview)
+    reading={title=title,lines=lines}
+    returnTo=origin
+    if origin=="world" and not preview then change({["found"..id]=reading}) end
+    show("readNote",1,h)
+end
 local deal
-function underground.context(pos)
+function underground.context(pos,h)
     local s=scene
     if s and distance(pos,s.p)<5 then
         deal=nil
+        local id=s.noteId or (s.key>100 and s.key-85 or s.key)
+        local lines=noteLines(id)
+        if lines and not s.read then
+            return s.c[1],{"Lire la note","Continuer sans lire"},{
+                function() s.read=true reader(id,lines,s.c[1],"world",h,s.preview) end,
+                function() s.read=true end}
+        end
         if not s.open then
             return (s.preview and "TEST " or "")..s.c[1],{"Examiner","Passer"},{function() s.open=true end,function() resolve(s,3) end}
         end
         return s.c[2],{s.c[3].." x"..s.c[7],s.c[4].." $"..(s.c[10]+5*math.max(0,state.locals or 0)),"Partir"},
             {function() resolve(s,1) end,function() resolve(s,2) end,function() resolve(s,3) end}
+    end
+    for id=1,25 do
+        if distance(pos,state["paper"..id])<2.5 and noteLines(id) then
+            return noteName(id),{"Lire la note"},{function() reader(id,noteLines(id),noteName(id),"world",h,false) end}
+        end
     end
     local b,d=nearest(pos)
     if state.offlineEvents or not b or d>=3 then deal=nil return end
@@ -687,12 +723,18 @@ function underground.context(pos)
         function() deal.j=j%6+1 end,function() deal.j=(j+4)%6+1 end}
 end
 function underground.reset() deal=nil end
-local parents={ug="homes",stock="ug",map="ug",slots="ug",writer="slots",erase="writer",placeUG="map",words="writer",letters="words"}
+local parents={noteDelete="noteEdit",notebook="ug",noteIndex="ug",noteEdit="noteIndex",notePlace="noteEdit",readNote="notebook",ug="homes",stock="ug",map="ug",slots="ug",writer="slots",erase="writer",placeUG="map",words="writer",letters="words"}
 local field,alphabet,bufferText
 local abc={"abcdef","ghijkl","mnopqr","stuvwx","yz0123","456789"," .,!?'","-/"}
-function underground.parent(stage) return parents[stage] end
+function underground.parent(stage)
+    if stage=="readNote" then return returnTo end
+    if stage=="words" and field and field>10 then return "noteEdit" end
+    return parents[stage]
+end
 function underground.menu(stage,h,pos,add,go,leave)
     if stage=="ug" then
+        add("Ecrire ou placer une note",function() notePage=1 go("noteIndex") end)
+        add("Carnet des notes trouvees",function() bookPage=1 go("notebook") end)
         add("Inventaire et reputation",function() go("stock") end)
         add("Zones et receleurs",function() location=1 go("map") end)
         add("Creer ou modifier un scenario",function() go("slots") end)
@@ -701,6 +743,77 @@ function underground.menu(stage,h,pos,add,go,leave)
         end)
         if scene then add("GPS : "..scene.c[1],function() gps(scene.p) leave() end) end
         return "Grassrivers Underground","Habitants : "..(state.locals or 0),"Commencer par Zones et receleurs"
+    elseif stage=="noteIndex" or stage=="notebook" then
+        local book=stage=="notebook"
+        local pageNumber=book and bookPage or notePage
+        local ids={}
+        for n=1,25 do
+            if not book or state["found"..n] then table.insert(ids,n) end
+        end
+        local pages=math.max(1,math.ceil(#ids/9))
+        for j=(pageNumber-1)*9+1,math.min(#ids,pageNumber*9) do
+            local id=ids[j]
+            local old=state["found"..id]
+            local title=book and old.title or noteName(id)
+            add((id>15 and "Perso "..(id-15) or tostring(id)).." / "..title,function()
+                if book then reader(id,old.lines,title,"notebook",h,true)
+                else noteId=id noteDraft=copy(noteLines(id) or {}) go("noteEdit") end
+            end)
+        end
+        if #ids==0 then add("Aucune note trouvee",function() go("ug") end) end
+        if pages>1 then add("Page suivante",function()
+            if book then bookPage=pageNumber%pages+1 else notePage=pageNumber%pages+1 end
+            go(stage)
+        end) end
+        return book and "Carnet" or "Mes notes","Page "..pageNumber.." / "..pages,"Perso 1 a 10 suit tes scenarios"
+    elseif stage=="noteEdit" then
+        for n=1,6 do
+            add(n.." / "..(noteDraft[n] or "..."),function()
+                field=n+10 bufferText=noteDraft[n] or "" go("words")
+            end)
+        end
+        local function storeNote()
+            local lines={}
+            for n=1,6 do
+                local line=noteDraft[n]
+                if line and line:find("%S") then table.insert(lines,line) end
+            end
+            if #lines==0 then log("Ecris une ligne avant de sauvegarder") return end
+            local patch={["lore"..noteId]=lines}
+            if change(patch) then noteDraft=lines go("noteIndex") log("Note enregistree") end
+        end
+        add("Enregistrer la note",function() storeNote() end)
+        add("Enregistrer et placer ici",function() go("notePlace") end)
+        if state["paper"..noteId] then
+            add("Retirer du terrain",function() change({["paper"..noteId]=false}) go("noteEdit") end)
+        end
+        if noteLines(noteId) then add("Detacher la note",function() go("noteDelete") end) end
+        return noteName(noteId),"6 lignes de 36 caracteres","Sauvegarder avant de quitter"
+    elseif stage=="noteDelete" then
+        add("Annuler",function() go("noteEdit") end)
+        add("Confirmer le retrait",function()
+            if change({["lore"..noteId]=false,["paper"..noteId]=false}) then go("noteIndex") end
+        end)
+        return "Retirer la note",noteName(noteId),"Le carnet conserve sa copie"
+    elseif stage=="notePlace" then
+        add("Annuler",function() go("noteEdit") end)
+        add("Confirmer ici",function()
+            for n=1,25 do
+                if n~=noteId and distance(pos,state["paper"..n])<5 then log("Espacer les notes de 5 m") return end
+            end
+            local lines={}
+            for n=1,6 do if noteDraft[n] and noteDraft[n]:find("%S") then table.insert(lines,noteDraft[n]) end end
+            if #lines==0 then log("Note vide") return end
+            if change({["lore"..noteId]=lines,["paper"..noteId]=pos}) then leave() end
+        end)
+        return "Placer la note",noteName(noteId),"Une position par note"
+    elseif stage=="readNote" then
+        local function done()
+            if returnTo=="world" then leave() else go("notebook") end
+        end
+        for _,line in ipairs(reading.lines) do add(line,done) end
+        add("Refermer",done)
+        return reading.title,"Note manuscrite","Valider pour refermer"
     elseif stage=="stock" then
         for n,name in ipairs(goods) do
             add(name.." x"..item(n).."  /  $"..price(1,n).." - $"..price(2,n),function() go("ug") end)
@@ -762,7 +875,7 @@ function underground.menu(stage,h,pos,add,go,leave)
         add(draft[11]==0 and "Toutes les zones" or "Zone "..draft[11],function() draft[11]=(draft[11]+1)%11 go("writer",8) end)
         add("Tester ici / sans gains",function()
             if state.offlineEvents or scene then log("Activer ou terminer la rencontre en cours") return end
-            scene={preview=true,c=copy(draft),p=pos,time=110}
+            scene={preview=true,noteId=slot+15,c=copy(draft),p=pos,time=110}
             leave()
         end)
         add("Enregistrer le scenario",function()
@@ -786,14 +899,16 @@ function underground.menu(stage,h,pos,add,go,leave)
         add("Effacer la fin",function() bufferText=bufferText:sub(1,-2) go("words",9) end)
         add("Tout effacer",function() bufferText="" go("words") end)
         add("Valider : "..bufferText,function()
-            if bufferText:find("%S") then draft[field]=bufferText field=nil go("words") end
+            if field>10 then
+                noteDraft[field-10]=bufferText field=nil go("noteEdit")
+            elseif bufferText:find("%S") then draft[field]=bufferText field=nil go("words") end
         end)
         return "Saisie",bufferText,"Valider puis enregistrer le scenario"
     elseif stage=="letters" then
         for n=1,#alphabet do
             local ch=alphabet:sub(n,n)
             add(ch==" " and "Espace" or ch,function()
-                if #bufferText<(field==2 and 42 or 28) then bufferText=bufferText..ch end
+                if #bufferText<(field>10 and 36 or field==2 and 42 or 28) then bufferText=bufferText..ch end
                 go("words")
             end)
         end
@@ -801,6 +916,21 @@ function underground.menu(stage,h,pos,add,go,leave)
     end
 end
 function underground.clearText() field=nil end
+function underground.typing() return field~=nil end
+function underground.writeKeys()
+    local key=vise.input.just_pressed
+    local upper=vise.input.is_key_down and vise.input.is_key_down(16)
+    local limit=field>10 and 36 or field==2 and 42 or 28
+    local function append(ch)
+        if #bufferText<limit then bufferText=bufferText..ch end
+    end
+    for code=65,90 do
+        if key(code) then append(string.char(upper and code or code+32)) end
+    end
+    for code=48,57 do if key(code) then append(string.char(code)) end end
+    if key(32) then append(" ") end
+    if key(8) then bufferText=bufferText:sub(1,-2) end
+end
 end
 
 local ui=vise.gameui or {}
@@ -832,7 +962,7 @@ local function prompt(h,pos,dt)
         underground.reset()
         title,labels,actions=options(i,j,h)
     else
-        title,labels,actions=underground.context(pos)
+        title,labels,actions=underground.context(pos,h)
         if not title then close() return end
     end
     local key=(i or 0).."_"..(j or 0)..title..table.concat(labels,"|")
@@ -903,7 +1033,7 @@ local function hide()
     confirm=nil
     cooldown=0.4
 end
-local function show(stage,row,h)
+show=function(stage,row,h)
     panel={stage=stage,row=row,h=h}
     confirm=nil
 end
@@ -946,10 +1076,13 @@ local function browse(h,pos,event,index)
     local p=state[i.."_"..j]
     local near=distance(pos,p)<2.1
     local allowed=near and (j==1 or active(i))
+    local writing=m.stage=="words" and underground.typing()
+    if writing then underground.writeKeys() end
     local rows={}
     local function add(label,fn) table.insert(rows,{label,fn}) end
     local function back()
         local parent=underground.parent(m.stage)
+        if parent=="world" then hide() return end
         if parent then
             if m.stage=="words" then underground.clearText() end
             show(parent,1,h)
@@ -1024,7 +1157,7 @@ local function browse(h,pos,event,index)
     local sig={}
     for k,r in ipairs(rows) do sig[k]=r[1] end
     local signature=table.concat(sig,"|")
-    local changed=m.stage~="spots" and m.signature and m.signature~=signature
+    local changed=m.stage~="spots" and m.signature and m.signature~=signature and (not writing or preferList or not overlay())
     m.signature=signature
     if changed then m.row=1 end
     if list and (preferList or not overlay()) then
@@ -1057,7 +1190,7 @@ local function browse(h,pos,event,index)
     end
     if not overlay() then hide() signal("Affichage absent : verifier VISE et list_menu_helpers") return end
     local key=vise.input.just_pressed
-    if key(8) or key(27) or pad("B") then back() return end
+    if (not writing and key(8)) or key(27) or pad("B") then back() return end
     if key(38) or pad("DPAD_UP") then m.row=m.row-1
     elseif key(40) or pad("DPAD_DOWN") then m.row=m.row+1 end
     m.row=(m.row-1)%#rows+1
@@ -1070,7 +1203,8 @@ local clockError
 local function sampleInput()
     local input=vise.input
     local key=input.just_pressed
-    if key(MENU_KEY) or (MENU_KEY=="P" and key(0x50)) then return MENU_KEY end
+    local writing=panel and panel.stage=="words" and underground.typing()
+    if not writing and (key(MENU_KEY) or (MENU_KEY=="P" and key(0x50))) then return MENU_KEY end
     if key("F11") then return "F11" end
     if key("F10") then return "F10" end
     if input.pad_is_down then
@@ -1199,6 +1333,6 @@ vise.on_unload(function(reason)
         if guest and guest.req then pcall(call,"VISE::_CREATE_RELEASE","u32->",guest.req) end
     end
 end)
-log("Grassrivers Lifestyle 0.3.0 | F11 Underground | P / F10")
+log("Grassrivers Lifestyle 0.3.1 | F11 Underground | P / F10")
 vise.log("[Grassrivers] list="..tostring(list~=nil).." extensions="..tostring(bridge~=nil))
 

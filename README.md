@@ -1,4 +1,4 @@
-# Grassrivers Lifestyle · 0.3.0 alpha
+# Grassrivers Lifestyle · 0.3.1 alpha
 
 Mod Luau pour le mode histoire hors ligne. Cible technique GTA VI 1.0.2.1 avec VISE, GameUI, stockage et accès au portefeuille. Tests simulés uniquement. Compatibilité VODKA et Bogdy non vérifiée.
 
@@ -42,6 +42,18 @@ Exemple de création pour le ponton de nuit
 
 Les choix sont narratifs. Dans cet exemple, raccompagner Roy accorde la prime sans lancer de mission d'escorte. L'éditeur conserve deux conséquences fixes et une sortie. Pour modifier les cartes intégrées, le tableau `stories` du script contient dans l'ordre le titre, la situation, les deux choix, le personnage, la marchandise, la quantité, l'horaire, le poids et la prime.
 
+### Notes et carnet de terrain
+
+Dans **F11 → Ecrire ou placer une note**, choisis une des 15 histoires ou **Perso 1 à 10** pour tes scénarios. Les entrées Perso servent aussi de notes libres si tu n'as pas encore créé le scénario correspondant. Les numéros restent associés aux emplacements, même si tu remplaces ensuite une histoire.
+
+1. Sélectionne une ligne. Écris avec les lettres du clavier, Maj, les chiffres et Espace. Retour arrière supprime le dernier caractère. Pendant la saisie, P écrit la lettre p. À la manette, choisis les groupes de lettres puis chaque caractère. La ponctuation se trouve aussi dans ces groupes. Pas de caractères accentués en saisie directe.
+2. Choisis **Valider** après chaque ligne. Tu disposes de **6 lignes de 36 caractères**. Les lignes vides sont retirées à la sauvegarde. Dans la liste native, descends jusqu'à Valider pour voir le texte en cours.
+3. **Enregistrer la note** la relie au scénario. **Enregistrer et placer ici** crée en plus un point de lecture à ta position, même si aucune zone de rencontre n'est installée. Une position par entrée, à au moins 5 m des autres notes. Évite les points de logement prioritaires. Le papier est représenté par une interaction, sans objet 3D.
+4. Choisis **Lire la note** à moins de 2,5 m de l'emplacement ou pendant la rencontre. Referme la note pour continuer. Les tests de scénario ne remplissent pas le carnet.
+5. Ouvre **F11 → Carnet des notes trouvees** pour relire la dernière version découverte par emplacement. Retirer la note du terrain conserve le lien avec le scénario. Détacher la note enlève aussi ce lien. Une copie déjà découverte reste dans le carnet.
+
+Trois exemples sont fournis, dans Le filet déchiré, La lanterne verte et La valise des roseaux. Tu peux les remplacer. Les commandes du jeu peuvent encore réagir pendant la frappe avec la surcouche. Écris à pied, dans un endroit tranquille.
+
 ### Économie et limites
 
 - **Cypress** propose 15 % de plus sur le tabac, l'alcool et l'électronique. **Blackwater** préfère les bijoux, colis scellés et mallettes. Chaque vente ajoute un point chez le receleur concerné, soit deux points de pourcentage de plus sur le prix de base.
@@ -54,7 +66,7 @@ Les choix sont narratifs. Dans cet exemple, raccompagner Roy accorde la prime sa
 1. Remplace le fichier `grassrivers_lifestyle.luau` dans le dossier des scripts VISE actifs. Garde une seule copie et conserve le dossier .data. Redémarre le jeu. Teste à pied, au sec, hors mission et hors cinématique.
 2. Appuie sur **P**. Pour essayer directement la liste native, appuie sur **F10** depuis le menu fermé. Si la liste native est indisponible, le script essaie la surcouche. Sur PlayStation, maintiens L1 et presse droite sur la croix directionnelle.
 3. Si disponible, passe par **VISE → Extensions & Custom Menus → Grassrivers Lifestyle → Ouvrir les logements**. Les extensions nécessitent `scripts/lib/menu_bridge.luau` et la liste native utilise `scripts/lib/list_menu_helpers.luau` de la distribution VISE. La liste utilise les commandes de sélection du jeu.
-4. Si rien ne s'affiche, cherche `Grassrivers` et `grassrivers_lifestyle.luau` dans `vise.log`. Vérifie que le démarrage mentionne **0.3.0**. Une ligne `input=P`, `input=F10` ou `input=LB+RIGHT` confirme la détection. Les indicateurs overlay et list signalent la disponibilité apparente des deux affichages. Si aucune ligne n’apparaît, vérifie le chargement du script et les erreurs Luau. Une erreur d'horloge peut suspendre le décompte des loyers.
+4. Si rien ne s'affiche, cherche `Grassrivers` et `grassrivers_lifestyle.luau` dans `vise.log`. Vérifie que le démarrage mentionne **0.3.1**. Une ligne `input=P`, `input=F10` ou `input=LB+RIGHT` confirme la détection. Les indicateurs overlay et list signalent la disponibilité apparente des deux affichages. Si aucune ligne n’apparaît, vérifie le chargement du script et les erreurs Luau. Une erreur d'horloge peut suspendre le décompte des loyers.
 
 ## Menu rapide
 
