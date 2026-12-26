@@ -155,3 +155,108 @@ end
 loadmod() step("F10") step() assert(choices)
 step("P") assert(not choices)
 print("OK: native list, missing overlay, zero viewport, VK_P, reversed combo, Extensions, F10, clock error")
+
+-- Underground integration: use real menu callbacks and simulated GameUI groups.
+vise.native.call=call
+data={hours=0}
+x=100
+balance=0
+loadmod()
+local function pick(label)
+    step()
+    for n,v in ipairs(choices or {}) do
+        if v:find(label,1,true) then event,row="picked",n step() return end
+    end
+    error("Missing "..label.." in "..table.concat(choices or {},"|"))
+end
+step("F11") pick("Zones et") pick("Placer Zone") pick("Placer ici")
+assert(data.zone1.x==100)
+x=200 pick("Receleur : Cypress") pick("Placer Cypress") pick("Placer ici")
+assert(data.buyer1.x==200)
+step("F11")
+x=300
+step("F11") pick("Creer") pick("1 / Nouveau")
+pick("Textes") pick("Titre") pick("Tout effacer") pick("abcdef") pick("a")
+pick("Valider : a") step() event="back" step()
+pick("Horaire") pick("Enregistrer")
+assert(data.story1[1]=="a" and data.story1[8]==2)
+pick("1 / a") pick("Tester ici")
+choose("Examiner") choose("Garder")
+assert(not data.cargo1 and not data.nextEvent and balance==0)
+-- Make the last eligible card win and trigger a roll immediately on next tick.
+local rand=math.random
+math.random=function(n) return n==100 and 1 or n end
+loadmod() x=100
+choose("Examiner") choose("Garder")
+assert(data.cargo1==1 and data.locals==-1 and data.nextEvent==3)
+loadmod() step() assert(not labels)
+x=200 choose("Vendre") choose("Annuler")
+assert(data.cargo1==1 and balance==0)
+choose("Vendre") failWrite=true choose("Vendre 1")
+assert(data.pending and balance==172)
+failWrite=false loadmod() step("F5") step("F5")
+assert(data.rep1==1 and data.cargo1==0 and balance==172)
+x=100 loadmod() step()
+for n=1,3 do hour=(hour+1)%24 step() end
+for n=1,12 do step() end
+choose("Examiner")
+step() step()
+assert(labels and #labels==3)
+slot=2 step() slot=nil
+assert(data.locals==1 and balance>172)
+math.random=rand
+print("OK: zone, buyer, custom title, preview, cooldown, stock, sale recovery, reputation, help")
+
+-- Tracked actors: late completion during a mission must be released.
+local live,requested,deleted,released,waiting,protected=true,0,0,0,true,false
+buffer={fromstring=function(s) return s end}
+vise.native.handle_valid=function(h) return h=="player" or h=="npc" end
+vise.native.call=function(n,s,a,...)
+    if n=="STREAMING::IS_MODEL_IN_CDIMAGE" or n=="STREAMING::IS_MODEL_A_PED" then return true end
+    if n=="VISE::_CREATE_PED_TRACKED" then requested=requested+1 live=true return 12 end
+    if n=="VISE::_CREATE_RESULT" then if waiting then return 1 end return 2,"npc" end
+    if n=="VISE::_CREATE_RELEASE" then released=released+1 return end
+    if n=="ENTITY::DOES_ENTITY_EXIST" and a=="npc" then return live end
+    if n=="ENTITY::GET_ENTITY_MODEL" then return "0x54F0EEC696D2072B" end
+    if n=="PED::IS_PED_A_PLAYER" and a=="npc" then return protected end
+    if n=="ENTITY::DELETE_ENTITY" then assert(a=="npc" and not protected) deleted=deleted+1 live=false return end
+    return call(n,s,a,...)
+end
+loadmod() x=210 step() step() assert(requested==1)
+mission=true waiting=false step() assert(deleted==1 and released==1)
+mission=false protected=true step() step() step()
+assert(deleted==1 and released==2)
+print("OK: late spawn cleanup and protected actor")
+
+-- Sweep every weighted roll across a daytime and a nighttime pool.
+vise.native.call=call
+local titles={}
+vise.gameui.group=function(title,l)
+    labels=l
+    if l[1]=="Examiner" then titles[title]=true end
+    return 1
+end
+mission=false x=100
+for _,time in ipairs({12,23}) do
+    hour=time
+    local maxRoll=1
+    local roll=1
+    while roll<=maxRoll do
+        math.random=function(n) if n==100 then return 1 end maxRoll=n return roll end
+        data={hours=0,zone1={x=x,y=0,z=0}}
+        loadmod() step()
+        assert(labels and labels[1]=="Examiner")
+        choose("Examiner")
+        step() step() assert(labels and #labels==3)
+        slot=1 step() slot=nil
+        local total=0
+        for n=1,6 do total=total+(data["cargo"..n] or 0) end
+        assert(total>=1 and total<=3 and data.nextEvent==3)
+        roll=roll+1
+    end
+end
+math.random=rand
+local count=0
+for _ in pairs(titles) do count=count+1 end
+assert(count==15)
+print("OK: 15 distinct encounters, all day and night rolls")

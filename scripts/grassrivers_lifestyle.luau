@@ -1,4 +1,4 @@
--- Grassrivers Lifestyle 0.2.1 | VISE Luau | Solo
+-- Grassrivers Lifestyle 0.3.0 | VISE Luau | Solo
 local homes={
     {"Cabane sur pilotis",15000,150},
     {"Mobil-home",8000,80},
@@ -492,6 +492,317 @@ local function options(i,j,h)
     return title,labels,actions
 end
 
+-- Underground: editable story cards. See README for the field order.
+local underground={}
+do
+local stories={
+    {"Le filet dechire","Un pecheur a remonte un sac scelle","Garder le sac","Rendre le filet",1,1,1,1,6,80},
+    {"La glaciere rouge","Deux bouteilles sous la glace","Prendre les bouteilles","Rendre la glaciere",2,2,2,1,5,120},
+    {"Dernier bac","Un passeur attend son frere","Accepter son paquet","Prevenir sa famille",3,3,1,2,4,150},
+    {"La bague du ponton","Un bijou porte deux initiales","Garder la bague","Chercher le proprietaire",2,4,1,1,2,180},
+    {"La ligne morte","Un radioamateur capte un appel","Prendre le poste","Relayer le message",2,3,1,3,4,120},
+    {"Les bottes vides","Un guide a retrouve un sac","Fouiller le sac","Aider le guide",1,1,2,1,5,100},
+    {"Le colis de minuit","Le destinataire ne viendra plus","Accepter le colis","Annuler la remise",3,5,1,3,1,220},
+    {"La lanterne verte","Un inconnu signale une cache","Ouvrir la cache","Partager la trouvaille",3,2,3,3,3,190},
+    {"La maison inondee","Un voisin vide sa remise","Emporter le carton","Sauver les meubles",2,1,2,2,6,110},
+    {"Le moteur cale","Un pecheur cherche du renfort","Accepter sa caisse","Aider au remorquage",1,2,1,1,6,90},
+    {"Le pari perdu","Un joueur offre sa montre","Garder la montre","Proposer un arrangement",3,4,1,3,2,200},
+    {"La valise des roseaux","Un ancien reconnait la valise","Prendre la valise","La rendre au village",2,6,1,2,1,280},
+    {"Le dernier bulletin","Un veilleur a perdu le signal","Emporter les radios","Reparer son antenne",2,3,2,3,2,210},
+    {"Retour de tempete","Un filet retient une cargaison","Recuperer le lot","Le signaler au port",1,1,3,2,3,130},
+    {"Le rendez-vous manque","Un intermediaire veut disparaitre","Prendre sa mallette","Le laisser repartir",3,6,1,3,1,300},
+}
+local goods={"Tabac","Alcool","Electronique","Bijoux","Colis scelle","Mallette"}
+local prices={150,250,450,750,1200,900}
+local faces={"Pecheur","Habitant","Intermediaire"}
+local models={"0xF219DFE10CD04895","0x54F0EEC696D2072B","0xCFEB96B30B150631"}
+local periods={"Jour","Toute heure","Nuit"}
+local buyers={"Cypress","Blackwater"}
+local scene,actor,draft,slot,location,which
+local timer=0
+local function site(n) return state["zone"..n] end
+local function item(n) return state["cargo"..n] or 0 end
+local function rep(n) return state["rep"..n] or 0 end
+local function clamp(n) return math.max(-20,math.min(20,n)) end
+local function price(b,j)
+    local bonus=(b==1 and j<=3 or b==2 and j>=4) and 15 or 0
+    return math.floor(prices[j]*(100+bonus+rep(b)*2)/100)
+end
+local function fits(c)
+    local day=lastHour and lastHour>=6 and lastHour<19
+    return c[8]==2 or (lastHour~=nil and ((c[8]==1)==day))
+end
+local function pick(n)
+    local pool,total={},0
+    local function include(c,key)
+        if c and fits(c) and key~=state.lastCard then
+            total=total+c[9]
+            table.insert(pool,{card=c,key=key,limit=total})
+        end
+    end
+    for a,c in ipairs(stories) do include(c,a) end
+    for a=1,10 do
+        local c=state["story"..a]
+        if c and (c[11]==0 or c[11]==n) then include(c,100+a) end
+    end
+    if total==0 then return end
+    local roll=math.random(total)
+    for _,v in ipairs(pool) do if roll<=v.limit then return v end end
+end
+local function finish()
+    scene=nil
+    timer=30
+    if actor then actor.remove=true end
+end
+-- Own only one tracked ambient actor. Keep polling late results for cleanup.
+local function visual(wanted,p,model,pos,dt)
+    local a=actor
+    if not a then
+        if not wanted or distance(pos,p)<1.5 or distance(pos,p)>45 then return end
+        for _,name in ipairs(inviteNatives) do if not N.resolve(name) then return end end
+        if not call("STREAMING::IS_MODEL_IN_CDIMAGE","u64->b",model)
+            or not call("STREAMING::IS_MODEL_A_PED","u64->b",model) then return end
+        local dx,dy=p.x-pos.x,p.y-pos.y
+        local heading=math.deg(math.atan2 and math.atan2(dx,-dy) or math.atan(dx,-dy))%360
+        local req=call("VISE::_CREATE_PED_TRACKED","u64,v3,f32->u32",model,p.x,p.y,p.z+0.1,heading)
+        if req and req~=0 then actor={id=wanted,req=req,model=model,age=0} end
+        return
+    end
+    a.age=a.age+dt
+    if wanted~=a.id or a.age>115 then a.remove=true end
+    if a.req then
+        local status,h=call("VISE::_CREATE_RESULT","u32->i32,h",a.req)
+        if status==1 then return end
+        call("VISE::_CREATE_RELEASE","u32->",a.req)
+        a.req=nil
+        if status~=2 or not valid(h) then actor=nil return end
+        a.h=h
+    end
+    if not exists(a.h) or protectedActor(a.h) then actor=nil return end
+    local actual=call("ENTITY::GET_ENTITY_MODEL","h->u64",a.h)
+    if type(actual)~="string" or actual:upper()~=a.model:upper() then actor=nil return end
+    if a.remove then
+        deleteOwned(a.h)
+        if not exists(a.h) then actor=nil end
+    elseif not a.shown then
+        a.shown=true
+        call("ENTITY::SET_ENTITY_VISIBLE","h,b->",a.h,true)
+        call("TASK::TASK_START_SCENARIO_IN_PLACE_HASH","h,u32,i32,b,u32,f32,b->",a.h,SIT_HASH,120000,true,0,-1.0,false)
+    end
+end
+local failed,retry=false,0
+local function drawActor(id,p,model,pos,dt)
+    retry=math.max(0,retry-dt)
+    if not actor and (failed or not id or retry>0) then return end
+    if not actor then retry=2 end
+    local ok,err=pcall(visual,id,p,model,pos,dt)
+    if not ok and not failed then failed=true log("PNJ : "..tostring(err)) end
+end
+local function nearest(pos)
+    local b,d=nil,45
+    for n=1,2 do
+        local r=distance(pos,state["buyer"..n])
+        if r<d then b,d=n,r end
+    end
+    return b,d
+end
+function underground.tick(pos,dt,paused)
+    timer=math.max(0,timer-dt)
+    if not pos or state.offlineEvents then
+        if scene then finish() end
+        drawActor(nil,nil,nil,nil,dt)
+        return
+    end
+    local b,d=nearest(pos)
+    if scene then
+        scene.time=scene.time-dt
+        if scene.time<=0 or distance(pos,scene.p)>70 then finish() end
+    elseif timer<=0 and not paused and d>6 and (state.nextEvent or 0)<=state.hours then
+        timer=8
+        for n=1,10 do
+            local p=site(n)
+            if p and distance(pos,p)<35 and math.random(100)<=40 then
+                local v=pick(n)
+                if v then
+                    scene={p=p,c=v.card,key=v.key,time=110}
+                    log("Rencontre : "..v.card[1])
+                    break
+                end
+            end
+        end
+    end
+    if scene then drawActor(scene,scene.p,models[scene.c[5]],pos,dt)
+    elseif b then drawActor(b,state["buyer"..b],models[b+1],pos,dt)
+    else drawActor(nil,nil,nil,pos,dt) end
+end
+function underground.unload()
+    drawActor(nil,nil,nil,nil,0)
+    if actor and actor.req then pcall(call,"VISE::_CREATE_RELEASE","u32->",actor.req) end
+end
+local function resolve(s,choice)
+    if scene~=s or state.pending then return end
+    local c=s.c
+    if s.preview then log("Essai termine, aucun gain") finish() return end
+    local patch={nextEvent=state.hours+3,lastCard=s.key}
+    local result="Rencontre ignoree"
+    if choice==1 then
+        if item(c[6])+c[7]>99 then log("Stock plein") return end
+        patch["cargo"..c[6]]=item(c[6])+c[7]
+        patch.locals=clamp((state.locals or 0)-1)
+        result=goods[c[6]].." x"..c[7]
+    elseif choice==2 then
+        patch.locals=clamp((state.locals or 0)+2)
+        local amount=c[10]+5*math.max(0,state.locals or 0)
+        if pay(amount,patch) then finish() end
+        return
+    end
+    if change(patch) then finish() log(result) end
+end
+local deal
+function underground.context(pos)
+    local s=scene
+    if s and distance(pos,s.p)<5 then
+        deal=nil
+        if not s.open then
+            return (s.preview and "TEST " or "")..s.c[1],{"Examiner","Passer"},{function() s.open=true end,function() resolve(s,3) end}
+        end
+        return s.c[2],{s.c[3].." x"..s.c[7],s.c[4].." $"..(s.c[10]+5*math.max(0,state.locals or 0)),"Partir"},
+            {function() resolve(s,1) end,function() resolve(s,2) end,function() resolve(s,3) end}
+    end
+    local b,d=nearest(pos)
+    if state.offlineEvents or not b or d>=3 then deal=nil return end
+    if not deal or deal.b~=b then deal={b=b,j=1} end
+    local j=deal.j
+    local value=price(b,j)
+    if deal.ask then
+        return buyers[b].." / "..goods[j],{"Annuler","Vendre 1 pour $"..value},{
+            function() deal.ask=false end,
+            function()
+                deal.ask=false
+                if item(j)>0 then pay(value,{["cargo"..j]=item(j)-1,["rep"..b]=clamp(rep(b)+1)}) end
+            end}
+    end
+    return buyers[b].." / "..goods[j].." x"..item(j),{"Vendre $"..value,"Suivant","Precedent"},{
+        function() if item(j)>0 then deal.ask=true else log("Aucun stock") end end,
+        function() deal.j=j%6+1 end,function() deal.j=(j+4)%6+1 end}
+end
+function underground.reset() deal=nil end
+local parents={ug="homes",stock="ug",map="ug",slots="ug",writer="slots",erase="writer",placeUG="map",words="writer",letters="words"}
+local field,alphabet,bufferText
+local abc={"abcdef","ghijkl","mnopqr","stuvwx","yz0123","456789"," .,!?'","-/"}
+function underground.parent(stage) return parents[stage] end
+function underground.menu(stage,h,pos,add,go,leave)
+    if stage=="ug" then
+        add("Inventaire et reputation",function() go("stock") end)
+        add("Zones et receleurs",function() location=1 go("map") end)
+        add("Creer ou modifier un scenario",function() go("slots") end)
+        add(state.offlineEvents and "Activer les rencontres" or "Suspendre les rencontres",function()
+            change({offlineEvents=not state.offlineEvents}) go("ug")
+        end)
+        if scene then add("GPS : "..scene.c[1],function() gps(scene.p) leave() end) end
+        return "Grassrivers Underground","Habitants : "..(state.locals or 0),"Commencer par Zones et receleurs"
+    elseif stage=="stock" then
+        for n,name in ipairs(goods) do
+            add(name.." x"..item(n).."  /  $"..price(1,n).." - $"..price(2,n),function() go("ug") end)
+        end
+        for b,name in ipairs(buyers) do
+            add(name.." : "..rep(b).." / GPS",function() gps(state["buyer"..b]) leave() end)
+        end
+        add("Habitants : "..(state.locals or 0),function() go("ug") end)
+        return "Inventaire","Prix Cypress / Blackwater","Vente sur place uniquement"
+    elseif stage=="map" or stage=="placeUG" then
+        local key=location<=10 and "zone"..location or "buyer"..(location-10)
+        local name=location<=10 and "Zone "..location or buyers[location-10]
+        if stage=="placeUG" then
+            add("Annuler",function() go("map") end)
+            add((which=="remove" and "Effacer " or "Placer ici : ")..name,function()
+                if which~="remove" then
+                    for a=1,12 do
+                        local k=a<=10 and "zone"..a or "buyer"..(a-10)
+                        if key~=k and distance(pos,state[k])<12 then log("Espacer les sites de 12 m") return end
+                    end
+                end
+                local value=false
+                if which~="remove" then value=pos end
+                if change({[key]=value}) then finish() deal=nil go("map") end
+            end)
+        else
+            add("Zone suivante : "..(location%10+1),function() location=location%10+1 go("map") end)
+            for b,label in ipairs(buyers) do add("Receleur : "..label,function() location=10+b go("map") end) end
+            add((state[key] and "Deplacer " or "Placer ")..name,function() which="set" go("placeUG") end)
+            if state[key] then
+                add("GPS : "..name,function() gps(state[key]) leave() end)
+                add("Supprimer "..name,function() which="remove" go("placeUG") end)
+            end
+        end
+        return name,state[key] and "Enregistre" or "Non place","Sur un sol plat et sec, hors des maisons"
+    elseif stage=="slots" then
+        for n=1,10 do
+            local c=state["story"..n]
+            add(n.." / "..(c and c[1] or "Nouveau scenario"),function()
+                slot=n draft=copy(c or stories[1]) draft[11]=draft[11] or 0
+                go("writer")
+            end)
+        end
+        return "Mes scenarios","10 emplacements","Retour sans enregistrer annule les changements"
+    elseif stage=="writer" then
+        local function cycle(n,label,values,max)
+            add(label.." : "..tostring(values and values[draft[n]] or draft[n]),function()
+                draft[n]=draft[n]%max+1
+                go("writer",n-3)
+            end)
+        end
+        add("Textes : "..draft[1],function() go("words") end)
+        cycle(5,"Personnage",faces,3)
+        cycle(6,"Objet",goods,6)
+        cycle(7,"Quantite",nil,3)
+        cycle(8,"Horaire",periods,3)
+        cycle(9,"Frequence",nil,10)
+        add("Prime : $"..draft[10],function() draft[10]=math.floor(draft[10]/50)%20*50+50 go("writer",7) end)
+        add(draft[11]==0 and "Toutes les zones" or "Zone "..draft[11],function() draft[11]=(draft[11]+1)%11 go("writer",8) end)
+        add("Tester ici / sans gains",function()
+            if state.offlineEvents or scene then log("Activer ou terminer la rencontre en cours") return end
+            scene={preview=true,c=copy(draft),p=pos,time=110}
+            leave()
+        end)
+        add("Enregistrer le scenario",function()
+            if change({["story"..slot]=copy(draft)}) then go("slots",slot) log("Scenario enregistre") end
+        end)
+        if state["story"..slot] then add("Supprimer",function() go("erase") end) end
+        return "Scenario "..slot,draft[1],"Frequence 1 a 10, poids relatif du tirage"
+    elseif stage=="erase" then
+        add("Annuler",function() go("writer") end)
+        add("Confirmer la suppression",function() if change({["story"..slot]=false}) then go("slots",slot) end end)
+        return "Suppression",draft[1],""
+    elseif stage=="words" and not field then
+        for n,label in ipairs({"Titre","Situation","Prendre","Aider"}) do
+            add(label.." : "..draft[n],function() field=n bufferText=draft[n] go("words") end)
+        end
+        return "Dialogues","Choisis un texte","Prendre donne un objet, Aider donne une prime"
+    elseif stage=="words" then
+        for n,chunk in ipairs(abc) do
+            add(chunk,function() alphabet=chunk go("letters") end)
+        end
+        add("Effacer la fin",function() bufferText=bufferText:sub(1,-2) go("words",9) end)
+        add("Tout effacer",function() bufferText="" go("words") end)
+        add("Valider : "..bufferText,function()
+            if bufferText:find("%S") then draft[field]=bufferText field=nil go("words") end
+        end)
+        return "Saisie",bufferText,"Valider puis enregistrer le scenario"
+    elseif stage=="letters" then
+        for n=1,#alphabet do
+            local ch=alphabet:sub(n,n)
+            add(ch==" " and "Espace" or ch,function()
+                if #bufferText<(field==2 and 42 or 28) then bufferText=bufferText..ch end
+                go("words")
+            end)
+        end
+        return "Ajouter une lettre",bufferText,""
+    end
+end
+function underground.clearText() field=nil end
+end
+
 local ui=vise.gameui or {}
 local function close()
     if group then
@@ -515,9 +826,16 @@ local function prompt(h,pos,dt)
     if not ui.group then return end
     local gen=ui.generation and ui.generation()
     if group and group.gen~=gen then group=nil confirm=nil end
-    if not i or (ui.available and not ui.available()) then close() return end
-    local title,labels,actions=options(i,j,h)
-    local key=i.."_"..j..title..table.concat(labels,"|")
+    if ui.available and not ui.available() then close() return end
+    local title,labels,actions
+    if i then
+        underground.reset()
+        title,labels,actions=options(i,j,h)
+    else
+        title,labels,actions=underground.context(pos)
+        if not title then close() return end
+    end
+    local key=(i or 0).."_"..(j or 0)..title..table.concat(labels,"|")
     if group and (group.stale or group.key~=key or group.h~=h or group.age>22) then close() return end
     if cooldown>0 then return end
     if not group then
@@ -590,6 +908,7 @@ local function show(stage,row,h)
     confirm=nil
 end
 local function status(i)
+    if i==5 then return "Rencontres, cargaisons et receleurs" end
     if state["own"..i] then return "Proprietaire" end
     if active(i) then return "Bail : "..(state["due"..i]-state.hours).." h" end
     return "$"..homes[i][2].."  /  $"..homes[i][3].." par semaine"
@@ -630,7 +949,11 @@ local function browse(h,pos,event,index)
     local rows={}
     local function add(label,fn) table.insert(rows,{label,fn}) end
     local function back()
-        if confirm then show("actions",1,h)
+        local parent=underground.parent(m.stage)
+        if parent then
+            if m.stage=="words" then underground.clearText() end
+            show(parent,1,h)
+        elseif confirm then show("actions",1,h)
         elseif m.stage=="homes" or m.stage=="busy" then hide()
         elseif m.stage=="spots" then show("homes",i,h)
         elseif m.stage=="actions" then show("spots",j,h)
@@ -654,6 +977,9 @@ local function browse(h,pos,event,index)
                 selected=a point=1 show("spots",1,h)
             end)
         end
+        add("Grassrivers Underground",function() underground.clearText() show("ug",1,h) end)
+    elseif underground.parent(m.stage) then
+        title,detail,hint=underground.menu(m.stage,h,pos,add,function(stage,row) show(stage,row or 1,h) end,hide)
     elseif m.stage=="spots" then
         title=homes[i][1]
         hint="Stock : "..(state["raw"..i] or 0).." provisions, "..(state["meal"..i] or 0).." repas, "..(state["water"..i] or 0).." eaux"
@@ -745,6 +1071,7 @@ local function sampleInput()
     local input=vise.input
     local key=input.just_pressed
     if key(MENU_KEY) or (MENU_KEY=="P" and key(0x50)) then return MENU_KEY end
+    if key("F11") then return "F11" end
     if key("F10") then return "F10" end
     if input.pad_is_down then
         local right=pad("DPAD_RIGHT")
@@ -774,6 +1101,7 @@ local function tick(dt)
         else releaseList() list=nil log("Liste native : "..tostring(e)) end
     end
     if not N.available() then
+        underground.reset()
         hide() close() lastHour=nil
         if source then signal("Natives VISE indisponibles") end
         return
@@ -793,6 +1121,8 @@ local function tick(dt)
         elseif ok then clockError=nil end
     end
     if reason then
+        underground.reset()
+        underground.tick(nil,dt,true)
         if source then signal(reason) end
         if panel then hide() end
         close() confirm=nil task=nil
@@ -803,22 +1133,26 @@ local function tick(dt)
     local pressed=vise.input.just_pressed
     if source=="Diagnostic" then signal("Diagnostic VISE dans vise.log") return end
     if source and not state.pending then
+        underground.reset()
         edit=false
         close()
         if panel then hide()
         else
             ttl=0
             preferList=list and (source=="F10" or source=="Extensions" or not overlay())
-            show("homes",selected,h)
+            underground.clearText()
+            if source=="F11" then show("ug",1,h) else show("homes",selected,h) end
         end
         return
     end
     local pos=coords(h)
-    if pressed("F6") then releaseList() panel=nil edit=not edit confirm=nil close() end
+    if pressed("F6") then underground.reset() releaseList() panel=nil edit=not edit confirm=nil close() end
     if state.pending then
         releaseList() panel=nil close() confirm=nil
         flames(nil,dt)
         routine(nil,nil,dt)
+        underground.reset()
+        underground.tick(nil,dt,true)
         if pressed("F5") then recover() end
         notice="Paiement interrompu. Lire README avant F5"
         ttl=1
@@ -826,6 +1160,7 @@ local function tick(dt)
         advance(h,pos,dt)
         flames(pos,dt)
         routine(h,pos,dt)
+        underground.tick(pos,dt,panel or edit or task)
         if panel then browse(h,pos,event,index)
         elseif edit then
             close()
@@ -855,6 +1190,7 @@ vise.on_unload(function(reason)
     close()
     if reason=="shutdown" or not N.available() then return end
     pcall(stop)
+    pcall(underground.unload)
     pcall(extinguish)
     for _,c in pairs(remembered) do releaseLook(c) end
     if guest then
@@ -863,6 +1199,6 @@ vise.on_unload(function(reason)
         if guest and guest.req then pcall(call,"VISE::_CREATE_RELEASE","u32->",guest.req) end
     end
 end)
-log("Grassrivers Lifestyle 0.2.1 | P / F10 | F6 : editeur")
+log("Grassrivers Lifestyle 0.3.0 | F11 Underground | P / F10")
 vise.log("[Grassrivers] list="..tostring(list~=nil).." extensions="..tostring(bridge~=nil))
 

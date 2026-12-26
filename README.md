@@ -1,13 +1,60 @@
-# Grassrivers Lifestyle · 0.2.1 alpha
+# Grassrivers Lifestyle · 0.3.0 alpha
 
 Mod Luau pour le mode histoire hors ligne. Cible technique GTA VI 1.0.2.1 avec VISE, GameUI, stockage et accès au portefeuille. Tests simulés uniquement. Compatibilité VODKA et Bogdy non vérifiée.
 
-## Dépannage du menu en 0.2.1
+## Grassrivers Underground · première version
+
+Le module fait partie du script principal. Remplace uniquement [grassrivers_lifestyle.luau](https://raw.githubusercontent.com/Wolgou/Grassrivers-Lifestyle/main/scripts/grassrivers_lifestyle.luau) et garde ton dossier .data. Évite de charger deux versions. Sauvegarde ta partie avant le premier essai, les primes et ventes modifient le portefeuille du jeu.
+
+### Première rencontre en deux minutes
+
+1. À pied, hors mission, sur une berge sèche, appuie sur **F11**, ou ouvre **P → Grassrivers Underground**. À la manette, utilise **L1 + droite**, puis la dernière entrée. Aucun logement requis.
+2. Va dans **Zones et receleurs → Placer Zone 1 → Placer ici**. Recule de quelques mètres. Évite les portes et les autres interactions. Choisis un endroit dégagé sur le sol, pas dans l'eau.
+3. À au moins 12 m de ce point, ouvre **Zones et receleurs → Receleur : Cypress → Placer Cypress → Placer ici**. Fais de même pour Blackwater ailleurs. Les points sont persistants. Le menu permet aussi de les déplacer, les effacer ou les retrouver au GPS.
+4. Reviens à moins de 35 m de la zone. Ferme les menus. Le script tente un tirage toutes les 8 secondes avec 40 % de chances par zone proche. Approche à moins de 5 m du point et choisis **Examiner**. Si tu as perdu le point, F11 propose le GPS de la rencontre active.
+5. Prends la marchandise pour la revendre ou aide l'habitant pour gagner une prime. Tu peux aussi partir. À moins de 3 m d'un receleur, fais défiler les objets avec **Suivant** et **Precedent**. Une vente confirmée retire une unité.
+
+**Pas d'adresse préchargée.** Le premier placement est indispensable pour les tirages. Il y a dix zones possibles. Une seule scène à la fois, pendant 110 secondes, dans un rayon de 70 m. Après une décision, même si tu passes ton chemin, la prochaine rencontre attend trois heures de jeu. Le dernier scénario ne ressort pas immédiatement. Une mission, un passage en véhicule ou une entrée dans l'eau interrompt la scène.
+
+### Créer une rencontre sans écrire de code
+
+Ouvre **F11 → Creer ou modifier un scenario**. Choisis un des dix emplacements. Le premier scénario sert de modèle. Toutes les options se règlent en validant la ligne correspondante.
+
+| Réglage | Effet |
+| --- | --- |
+| Textes | Édite le titre, la situation et les deux réponses avec les groupes de lettres. Efface le texte initial, compose le nouveau, puis valide chaque champ. |
+| Personnage | Pêcheur, habitant rural ou intermédiaire |
+| Objet et quantité | Un à trois objets parmi les six marchandises |
+| Horaire | Jour de 6 h à 19 h exclues, nuit ou toute heure |
+| Fréquence | Poids relatif de 1 à 10. À conditions égales, 6 donne trois fois plus de chances que 2. |
+| Prime | Montant de base pour la deuxième réponse, réglable par pas de 50 $ jusqu'à 1 000 $ |
+| Zone | Toutes ou une seule zone numérotée. Il faut placer la zone choisie. |
+
+**Enregistre avant de tester.** Sélectionne à nouveau le scénario et choisis **Tester ici / sans gains**. Recule de deux ou trois mètres pour laisser apparaître le PNJ. Le test ignore les conditions de zone et d'heure. Il ne distribue rien et ne change ni réputation ni délai de progression. Un essai ne sauvegarde pas le brouillon. Une fois la scène terminée, attends 30 secondes avant les prochains tirages.
+
+Exemple de création pour le ponton de nuit
+
+- **Titre** — Le cadeau de Roy
+- **Situation** — Roy attend un ami qui ne viendra plus
+- **Prendre** — Garder sa radio
+- **Aider** — Raccompagner Roy
+- **Réglages** — Pêcheur, électronique x1, nuit, fréquence 4, prime de 150 $, zone 1.
+
+Les choix sont narratifs. Dans cet exemple, raccompagner Roy accorde la prime sans lancer de mission d'escorte. L'éditeur conserve deux conséquences fixes et une sortie. Pour modifier les cartes intégrées, le tableau `stories` du script contient dans l'ordre le titre, la situation, les deux choix, le personnage, la marchandise, la quantité, l'horaire, le poids et la prime.
+
+### Économie et limites
+
+- **Cypress** propose 15 % de plus sur le tabac, l'alcool et l'électronique. **Blackwater** préfère les bijoux, colis scellés et mallettes. Chaque vente ajoute un point chez le receleur concerné, soit deux points de pourcentage de plus sur le prix de base.
+- Prendre la marchandise retire un point de réputation locale. Aider en ajoute deux. Chaque point positif ajoute 5 $ aux primes suivantes. Les réputations sont bornées entre −20 et 20. Stock maximum de 99 par catégorie.
+- Les objets sont virtuels. Les quinze histoires utilisent des interactions GameUI et des PNJ temporaires assis si les appels VISE et les modèles sont disponibles. Les épaves, véhicules, accessoires et voix ne sont pas générés. Si un PNJ manque, approche du point enregistré. Les interactions de logement ont priorité.
+- Vérification en simulation Lua 5.4 avec hôte VISE simulé, y compris les quinze tirages, la création, le retrait des acteurs, la vente et la récupération après interruption. Rendu, modèles, apparition et commandes restent à vérifier en jeu. Modèles identifiés dans le [catalogue VISE](https://github.com/letilav0/VISE/blob/main/plugins/vise-menu/src/ped_catalog_data.hpp).
+
+## Dépannage du menu
 
 1. Remplace le fichier `grassrivers_lifestyle.luau` dans le dossier des scripts VISE actifs. Garde une seule copie et conserve le dossier .data. Redémarre le jeu. Teste à pied, au sec, hors mission et hors cinématique.
 2. Appuie sur **P**. Pour essayer directement la liste native, appuie sur **F10** depuis le menu fermé. Si la liste native est indisponible, le script essaie la surcouche. Sur PlayStation, maintiens L1 et presse droite sur la croix directionnelle.
 3. Si disponible, passe par **VISE → Extensions & Custom Menus → Grassrivers Lifestyle → Ouvrir les logements**. Les extensions nécessitent `scripts/lib/menu_bridge.luau` et la liste native utilise `scripts/lib/list_menu_helpers.luau` de la distribution VISE. La liste utilise les commandes de sélection du jeu.
-4. Si rien ne s'affiche, cherche `Grassrivers` et `grassrivers_lifestyle.luau` dans `vise.log`. Vérifie que le démarrage mentionne **0.2.1**. Une ligne `input=P`, `input=F10` ou `input=LB+RIGHT` confirme la détection. Les indicateurs overlay et list signalent la disponibilité apparente des deux affichages. Si aucune ligne n’apparaît, vérifie le chargement du script et les erreurs Luau. Une erreur d'horloge peut suspendre le décompte des loyers.
+4. Si rien ne s'affiche, cherche `Grassrivers` et `grassrivers_lifestyle.luau` dans `vise.log`. Vérifie que le démarrage mentionne **0.3.0**. Une ligne `input=P`, `input=F10` ou `input=LB+RIGHT` confirme la détection. Les indicateurs overlay et list signalent la disponibilité apparente des deux affichages. Si aucune ligne n’apparaît, vérifie le chargement du script et les erreurs Luau. Une erreur d'horloge peut suspendre le décompte des loyers.
 
 ## Menu rapide
 
