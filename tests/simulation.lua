@@ -15,7 +15,7 @@ local function call(n,s,a,b,c)
     return false
 end
 vise={
-    log=function(s) assert(not s:match("%.luau:%d+:"),s) end,
+    log=function(s) assert(s:find("scenarios externes ignores",1,true) or not s:match("%.luau:%d+:"),s) end,
     on_tick=function(f) tick=f end,on_unload=function() end,
     storage={get=function() return data end,set=function(k,v)
         if failWrite and not v.pending and data and data.pending then return false end
@@ -241,3 +241,40 @@ print("OK: switch to fallback, arrow navigation, enter, back and close")
 loadmod() step("F11") step() expectHud(13,"Mes notes")
 expectHud(8,"Grassrivers Underground")
 print("OK: HUD submenu default row and back")
+
+-- Load exactly the external module shipped with this version.
+local external=dofile("scripts/lib/grassrivers_stories.luau")
+package.loaded.grassrivers_stories=external
+package.loaded.list_menu_helpers={
+    open=function(items) choices=items return true end,
+    close=function() choices=nil end,
+    update=function() local e,r=event,row event,row=nil,nil return e,r end
+}
+vise.ui=nil
+x=600 hour=12 balance=0 data={hours=0,story1={"legacy"}}
+loadmod() step("F11") pick("externes (4)") pick("Test : Dimanche")
+choose("Lire la note") step() assert(choices[1]:find("débranché"))
+pick("Refermer") choose("Examiner") choose("Rendre")
+assert(not data.done_ext_roy_june and not data.foundext_roy_june and balance==0)
+math.random=function(n) return n==100 and 1 or n end
+local function play(t,answer,result)
+    hour=t data.hours=data.hours+4
+    loadmod() step()
+    choose("Continuer sans lire") choose("Examiner") choose(answer)
+    assert(data.lastCard=="ext_roy_"..result)
+end
+data.zone1={x=x,y=0,z=0}
+loadmod() step() choose("Lire la note") step() pick("Refermer")
+choose("Examiner") choose("Garder la radio")
+assert(data.done_ext_roy_radio==1 and data.foundext_roy_radio and data.story1[1]=="legacy")
+play(22,"La confier","bande")
+play(10,"Rendre les","june")
+assert(data.done_ext_roy_june==2 and not data.done_ext_roy_silence)
+data={hours=0,zone1={x=x,y=0,z=0},done_ext_roy_radio=2}
+play(23,"Prendre la cassette","bande")
+play(10,"Accepter la mallette","silence")
+assert(data.done_ext_roy_silence==1 and not data.done_ext_roy_june)
+math.random=rand
+external.scenarios[1].zone=45
+loadmod() step("F11") pick("externes (0)") pick("Aucun fichier valide")
+print("OK: imported UTF-8 module, preview, notes, both endings, local slots and invalid data fallback")

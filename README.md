@@ -1,6 +1,47 @@
-# Grassrivers Underground · 0.4.0 alpha
+# Grassrivers Underground · 0.5.0 alpha
 
 Version solo pour VISE Luau. Les logements, les invités à domicile et les loyers sont retirés. Les anciennes données restent dans le stockage VISE. Le nom du fichier est conservé pour retrouver les notes, les rencontres et les inventaires.
+
+## Créer des histoires hors du jeu
+
+Le dossier [scripts](scripts) contient le mod et un fichier d'histoires indépendant. Télécharge les deux fichiers en conservant cette arborescence dans le dossier VISE. Garde les autres scripts déjà installés.
+
+- [scripts/grassrivers_lifestyle.luau](scripts/grassrivers_lifestyle.luau) est le moteur du mod.
+- [scripts/lib/grassrivers_stories.luau](scripts/lib/grassrivers_stories.luau) contient les histoires. Crée le sous-dossier lib s'il manque. Pour les prochaines modifications, seul ce deuxième fichier doit changer.
+
+Pour éviter de perdre tes histoires, garde une copie personnelle de ce deuxième fichier avant une mise à jour. C'est un module Luau exécuté par VISE. Utilise uniquement des fichiers de confiance. La validation porte sur les données retournées, elle ne bloque pas l'exécution de code.
+
+### Exemple à envoyer à ChatGPT
+
+> Dans Wolgou/Grassrivers-Lifestyle, ajoute une histoire au fichier scripts/lib/grassrivers_stories.luau. Conserve les autres scénarios et leurs identifiants. Un pêcheur a disparu. Sa fille retrouve une cassette près du ponton de la zone 2, uniquement la nuit. Imagine trois rencontres reliées, deux fins selon le choix du joueur et des notes manuscrites. Respecte le format version 1. Teste les deux branches.
+
+Si tu as modifié le module sur ton PC, joins la version locale à ta demande. Si tu veux garder ton histoire privée, précise que tu veux seulement un fichier téléchargeable, sans publication sur le dépôt public.
+
+### Essayer La dernière fréquence
+
+Redémarre le jeu après installation. Dans **F11 → Scenarios externes (4)**, choisis une scène. Chaque essai se déroule à ta position et ignore zone, horaire et progression. Il ne distribue rien et n'ajoute pas les notes au carnet. Termine la rencontre avant de lancer un autre essai.
+
+Pour jouer normalement, enregistre au moins une zone dans **Zones et receleurs**. Les épisodes rejoignent les tirages ordinaires. La première rencontre peut arriver à toute heure. La deuxième se déroule de nuit. Ton choix pendant cet épisode ouvre l'une des deux fins. L'option Passer ne valide pas l'épisode. Les choix sont narratifs, les effets disponibles sont les objets, primes, réputations, notes et déblocages de scènes. Les personnages sont les modèles existants du mod.
+
+### Format du module
+
+Le module renvoie une table contenant version = 1 et une liste scenarios de 1 à 24 entrées. Les 10 scénarios de l'éditeur et les 15 rencontres intégrées restent indépendants. Modifie le modèle fourni en UTF-8.
+
+| Champ | Valeurs |
+| --- | --- |
+| id | 1 à 32 lettres minuscules sans accent, chiffres ou traits de soulignement. Unique et stable entre les versions |
+| titre, situation | 28 et 42 caractères maximum |
+| prendre, aider | Deux réponses de 28 caractères maximum. La première donne un objet, la deuxième verse une prime |
+| personnage | pecheur, habitant ou intermediaire |
+| objet | tabac, alcool, electronique, bijoux, colis ou mallette |
+| quantite, prime | 1 à 3 et 0 à 1 000, par défaut 1 et 100 |
+| horaire, zone, poids | jour, nuit ou tous. Zone 1 à 10 ou 0 pour toutes. Poids de 1 à 10. Par défaut tous, 0 et 5 |
+| note | Facultative, 1 à 6 lignes de 36 caractères maximum |
+| apres | Identifiant facultatif d'un épisode non répétable plus haut dans la liste |
+| si | Avec apres, exiger la réponse prendre ou aider. Sans ce champ les deux choix conviennent |
+| repetable | Par défaut false. Utilise true pour une rencontre récurrente |
+
+La progression est associée aux identifiants dans la sauvegarde du mod. Ne réutilise pas un ancien identifiant pour une histoire différente. Une note découverte reste dans le carnet après retrait du module. Si le menu indique zéro scénario externe, vérifie le nom, le dossier et la ligne « scenarios externes ignores » de vise.log. Un fichier absent ou rejeté ne remplace aucune donnée locale.
 
 ## Installation et premier démarrage
 
@@ -21,7 +62,7 @@ En mode GameUI, suis les boutons affichés pour la ligne courante, Suivant, Pré
 
 Dans **vise.log**, cherche **Grassrivers** et **grassrivers_lifestyle.luau** après un essai F11 puis F10.
 
-- Aucune trace de `0.4.0 init` — vérifier le dossier scripts actif, le chargement de vise-luau.asi et les erreurs de compilation.
+- Aucune trace de `0.5.0 init` — vérifier le dossier scripts actif, le chargement de vise-luau.asi et les erreurs de compilation.
 - `init` sans `ready` — chercher la première erreur qui suit.
 - `ready` sans `input=` — remettre le jeu au premier plan et tester P. Essayer aussi le bouton de démarrage GameUI.
 - `input=` présent — relever les valeurs HUD et GameUI et les erreurs suivantes. Elles renseignent sur la disponibilité des interfaces, sans prouver leur affichage réel.

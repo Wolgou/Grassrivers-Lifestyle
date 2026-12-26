@@ -1,5 +1,5 @@
--- Grassrivers Underground 0.4.0 | standalone VISE Luau
-vise.log("[Grassrivers] 0.4.0 init")
+-- Grassrivers Underground 0.5.0 | standalone VISE Luau
+vise.log("[Grassrivers] 0.5.0 init")
 local N=vise.native or {}
 local call=N.call
 local cooldown,notice,ttl=0,"",0
@@ -156,6 +156,83 @@ local function fits(c)
     local day=lastHour and lastHour>=6 and lastHour<19
     return c[8]==2 or (lastHour~=nil and ((c[8]==1)==day))
 end
+-- Optional authored stories live outside the save and the ten in-game slots.
+local pack,byKey,packPage={},{},1
+local function readPack()
+    local raw=require("grassrivers_stories")
+    assert(type(raw)=="table" and raw.version==1,"version")
+    local function count(t,max)
+        assert(type(t)=="table","liste")
+        local n=0
+        for k in pairs(t) do
+            assert(type(k)=="number" and k%1==0 and k>=1 and k<=max,"index")
+            n=n+1
+        end
+        assert(n>0 and n==#t,"liste vide ou discontinue")
+        return n
+    end
+    local function str(s,max)
+        assert(type(s)=="string" and s:find("%S") and not s:find("%c"),"texte")
+        local len=utf8.len(s)
+        assert(len and len<=max,"texte trop long ou UTF-8 invalide : "..s)
+        return s
+    end
+    local function num(v,default,min,max)
+        if v==nil then return default end
+        assert(type(v)=="number" and v%1==0 and v>=min and v<=max,"nombre hors limites")
+        return v
+    end
+    local function enum(t,v)
+        assert(t[v],"valeur inconnue : "..tostring(v))
+        return t[v]
+    end
+    local cards,index={},{}
+    for i=1,count(raw.scenarios,24) do
+        local r=raw.scenarios[i]
+        assert(type(r)=="table","scenario "..i)
+        local id=str(r.id,32)
+        assert(id:match("^[a-z0-9_]+$") and not index[id],"id invalide ou double : "..id)
+        local pre,need
+        if r.apres~=nil then
+            local prior=index[r.apres]
+            assert(prior and not prior.repeatable,"prerequis absent ou repetable : "..id)
+            pre=prior.key
+        end
+        if r.si~=nil then
+            assert(pre,"si sans apres")
+            need=enum({prendre=1,aider=2},r.si)
+        end
+        assert(r.repetable==nil or type(r.repetable)=="boolean","repetable")
+        local lines
+        if r.note~=nil then
+            lines={}
+            for j=1,count(r.note,6) do lines[j]=str(r.note[j],36) end
+        end
+        local c={str(r.titre,28),str(r.situation,42),str(r.prendre,28),str(r.aider,28),
+            enum({pecheur=1,habitant=2,intermediaire=3},r.personnage),
+            enum({tabac=1,alcool=2,electronique=3,bijoux=4,colis=5,mallette=6},r.objet),
+            num(r.quantite,1,1,3),enum({jour=1,tous=2,nuit=3},r.horaire or "tous"),
+            num(r.poids,5,1,10),num(r.prime,100,0,1000),num(r.zone,0,0,10)}
+        local entry={key="ext_"..id,c=c,lines=lines,pre=pre,need=need,repeatable=r.repetable}
+        index[id]=entry
+        cards[i]=entry
+    end
+    return cards
+end
+local imported,result=pcall(readPack)
+if imported then
+    pack=result
+    for _,v in ipairs(pack) do byKey[v.key]=v end
+    vise.log("[Grassrivers] scenarios externes : "..#pack)
+else
+    vise.log("[Grassrivers] scenarios externes ignores : "..tostring(result))
+end
+local function unlocked(v)
+    if not v.repeatable and state["done_"..v.key] then return false end
+    if not v.pre then return true end
+    local previous=state["done_"..v.pre]
+    return previous~=nil and (not v.need or previous==v.need)
+end
 local function pick(n)
     local pool,total={},0
     local function include(c,key)
@@ -168,6 +245,9 @@ local function pick(n)
     for a=1,10 do
         local c=state["story"..a]
         if c and (c[11]==0 or c[11]==n) then include(c,100+a) end
+    end
+    for _,v in ipairs(pack) do
+        if unlocked(v) and (v.c[11]==0 or v.c[11]==n) then include(v.c,v.key) end
     end
     if total==0 then return end
     local roll=math.random(total)
@@ -268,6 +348,7 @@ local function resolve(s,choice)
     local c=s.c
     if s.preview then log("Essai termine, aucun gain") finish() return end
     local patch={nextEvent=state.hours+3,lastCard=s.key}
+    if byKey[s.key] and choice~=3 then patch["done_"..s.key]=choice end
     local result="Rencontre ignoree"
     if choice==1 then
         if item(c[6])+c[7]>99 then log("Stock plein") return end
@@ -295,6 +376,7 @@ local function noteName(id)
     return c and c[1] or ("Note libre "..(id-15))
 end
 local function noteLines(id)
+    if byKey[id] then return byKey[id].lines end
     local value=state["lore"..id]
     if value~=nil then return value end
     return examples[id]
@@ -310,7 +392,7 @@ function underground.context(pos,h)
     local s=scene
     if s and distance(pos,s.p)<5 then
         deal=nil
-        local id=s.noteId or (s.key>100 and s.key-85 or s.key)
+        local id=s.noteId or (byKey[s.key] and s.key) or (s.key>100 and s.key-85 or s.key)
         local lines=noteLines(id)
         if lines and not s.read then
             return s.c[1],{"Lire la note","Continuer sans lire"},{
@@ -346,7 +428,7 @@ function underground.context(pos,h)
         function() deal.j=j%6+1 end,function() deal.j=(j+4)%6+1 end}
 end
 function underground.reset() deal=nil end
-local parents={noteDelete="noteEdit",notebook="ug",noteIndex="ug",noteEdit="noteIndex",notePlace="noteEdit",readNote="notebook",ug="world",stock="ug",map="ug",slots="ug",writer="slots",erase="writer",placeUG="map",words="writer",letters="words"}
+local parents={external="ug",noteDelete="noteEdit",notebook="ug",noteIndex="ug",noteEdit="noteIndex",notePlace="noteEdit",readNote="notebook",ug="world",stock="ug",map="ug",slots="ug",writer="slots",erase="writer",placeUG="map",words="writer",letters="words"}
 local field,alphabet,bufferText
 local abc={"abcdef","ghijkl","mnopqr","stuvwx","yz0123","456789"," .,!?'","-/"}
 function underground.parent(stage)
@@ -364,8 +446,22 @@ function underground.menu(stage,h,pos,add,go,leave)
         add(state.offlineEvents and "Activer les rencontres" or "Suspendre les rencontres",function()
             change({offlineEvents=not state.offlineEvents}) go("ug")
         end)
+        add("Scenarios externes ("..#pack..")",function() packPage=1 go("external") end)
         if scene then add("GPS : "..scene.c[1],function() gps(scene.p) leave() end) end
         return "Grassrivers Underground","Habitants : "..(state.locals or 0),"Commencer par Zones et receleurs"
+    elseif stage=="external" then
+        local pages=math.max(1,math.ceil(#pack/9))
+        if #pack==0 then add("Aucun fichier valide / vise.log",function() go("ug") end) end
+        for n=(packPage-1)*9+1,math.min(#pack,packPage*9) do
+            local v=pack[n]
+            add("Test : "..v.c[1],function()
+                if state.offlineEvents or scene then log("Activer ou terminer la rencontre en cours") return end
+                scene={preview=true,key=v.key,p=pos,c=v.c,time=110}
+                leave()
+            end)
+        end
+        if pages>1 then add("Page suivante",function() packPage=packPage%pages+1 go("external") end) end
+        return "Scenarios externes","Essai sur place, sans progression","Le test ignore les conditions"
     elseif stage=="noteIndex" or stage=="notebook" then
         local book=stage=="notebook"
         local pageNumber=book and bookPage or notePage
@@ -373,12 +469,20 @@ function underground.menu(stage,h,pos,add,go,leave)
         for n=1,25 do
             if not book or state["found"..n] then table.insert(ids,n) end
         end
+        if book then
+            local extra={}
+            for k in pairs(state) do
+                if type(k)=="string" and k:match("^foundext_") then table.insert(extra,k:sub(6)) end
+            end
+            table.sort(extra)
+            for _,id in ipairs(extra) do table.insert(ids,id) end
+        end
         local pages=math.max(1,math.ceil(#ids/9))
         for j=(pageNumber-1)*9+1,math.min(#ids,pageNumber*9) do
             local id=ids[j]
             local old=state["found"..id]
             local title=book and old.title or noteName(id)
-            add((id>15 and "Perso "..(id-15) or tostring(id)).." / "..title,function()
+            add((type(id)=="string" and "Import" or id>15 and "Perso "..(id-15) or tostring(id)).." / "..title,function()
                 if book then reader(id,old.lines,title,"notebook",h,true)
                 else noteId=id noteDraft=copy(noteLines(id) or {}) go("noteEdit") end
             end)
@@ -677,7 +781,7 @@ local function browse(h,pos,event,index,reason,dt)
     end
     local title,detail,hint
     if reason then
-        title,detail,hint="Grassrivers 0.4.0",reason,"Diagnostic : vise.log"
+        title,detail,hint="Grassrivers 0.5.0",reason,"Diagnostic : vise.log"
         add(reason,hide)
         add("Fermer",hide)
     else
@@ -830,7 +934,7 @@ local function tick(dt)
     if h and not reason then
         if not started then
             started=true
-            log("Grassrivers 0.4.0 | F11 / P / L1 + droite | F10 secours")
+            log("Grassrivers 0.5.0 | F11 / P / L1 + droite | F10 secours")
         end
         local good,err=pcall(clock)
         if not good and clockError~=err then clockError=err log("Horloge : "..tostring(err)) end
@@ -859,7 +963,7 @@ local function tick(dt)
             dispatch(h,dt,title,labels,actions)
         elseif welcome>0 and not state.zone1 then
             welcome=welcome-dt
-            dispatch(h,dt,"Grassrivers 0.4.0",{"Ouvrir Underground","Ignorer"},{
+            dispatch(h,dt,"Grassrivers 0.5.0",{"Ouvrir Underground","Ignorer"},{
                 function()
                     welcome=0
                     forced=true
@@ -885,4 +989,4 @@ if vise.on_unload then
         if reason~="shutdown" and N.available and N.available() then pcall(underground.unload) end
     end)
 end
-vise.log("[Grassrivers] 0.4.0 ready | F11 / F10 / P")
+vise.log("[Grassrivers] 0.5.0 ready | F11 / F10 / P")
