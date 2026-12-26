@@ -1,4 +1,4 @@
--- Grassrivers Lifestyle 0.1 | VISE Luau | Solo
+-- Grassrivers Lifestyle 0.2 | VISE Luau | Solo
 local homes={
     {"Cabane sur pilotis",15000,150},
     {"Mobil-home",8000,80},
@@ -538,17 +538,158 @@ local function prompt(h,pos,dt)
     else close() cooldown=1 end
 end
 local edit=false
+-- Standalone browser. Native groups and this panel never consume the same input.
+local MENU_KEY="P"
+local panel
+local function pad(key)
+    return vise.input.pad_just_pressed and vise.input.pad_just_pressed(key)
+end
+local function displayReady()
+    local u=vise.ui
+    return u and u.draw_rect and u.draw_text and u.viewport_size and (not u.available or u.available())
+end
+local function hide()
+    panel=nil
+    confirm=nil
+    cooldown=0.4
+end
+local function show(stage,row,h)
+    panel={stage=stage,row=row,h=h}
+    confirm=nil
+end
+local function status(i)
+    if state["own"..i] then return "Proprietaire" end
+    if active(i) then return "Bail : "..(state["due"..i]-state.hours).." h" end
+    return "$"..homes[i][2].."  /  $"..homes[i][3].." par semaine"
+end
+local function render(m,title,detail,rows,hint)
+    local u=vise.ui
+    local w,h=u.viewport_size()
+    if not w or not h or w<1 or h<1 then return false end
+    local x,y=math.floor(w*0.04),math.floor(h*0.1)
+    local width=math.min(470,w-2*x)
+    local count=math.min(#rows,math.max(1,math.floor((h*0.85-158)/32)))
+    local first=math.max(1,math.min(m.row-3,#rows-count+1))
+    local function line(offset,s)
+        u.draw_text(x+16,y+offset,s,0.96,0.98,0.96,1)
+    end
+    u.draw_rect(x,y,width,154+32*count,0.035,0.075,0.075,0.96)
+    u.draw_rect(x,y,width,36,0.08,0.34,0.27,1)
+    line(8,"GRASSRIVERS   /   LIFESTYLE                         "..m.row.." / "..#rows)
+    line(44,title)
+    line(66,detail)
+    for k=first,first+count-1 do
+        local top=94+(k-first)*32
+        if k==m.row then u.draw_rect(x+6,y+top,width-12,31,0.12,0.43,0.34,1) end
+        line(top+5,(k==m.row and ">  " or "    ")..rows[k][1])
+    end
+    line(98+count*32,(ttl>0 and notice or hint):sub(1,50))
+    line(122+count*32,"Haut/Bas   Entree / A   Retour / B   "..MENU_KEY.." Fermer")
+    return true
+end
+local function browse(h,pos)
+    close()
+    local m=panel
+    if m.h~=h or not displayReady() then hide() return end
+    local i,j=selected,point
+    local p=state[i.."_"..j]
+    local near=distance(pos,p)<2.1
+    local allowed=near and (j==1 or active(i))
+    local rows={}
+    local function add(label,fn) table.insert(rows,{label,fn}) end
+    local function back()
+        if confirm then show("actions",1,h)
+        elseif m.stage=="homes" or m.stage=="busy" then hide()
+        elseif m.stage=="spots" then show("homes",i,h)
+        elseif m.stage=="actions" then show("spots",j,h)
+        else show("actions",1,h) end
+    end
+    local title,detail,hint=homes[i][1].." / "..spots[j],status(i),"Choisir une action"
+    if task then
+        m.stage="busy"
+        title,detail="Activite en cours",homes[task.i][1]
+        add("Continuer",hide)
+        add("Interrompre",function() stop() hide() end)
+    elseif m.stage=="busy" then hide() return
+    elseif m.stage=="homes" then
+        title="Mes logements"
+        detail=status(m.row)
+        hint="Choisir un logement pour voir ses activites"
+        for a,v in ipairs(homes) do
+            local door=state[a.."_1"]
+            local tag=not door and "A placer" or state["own"..a] and "Achete" or active(a) and "Loue" or "Disponible"
+            add(v[1].."   /   "..tag,function()
+                selected=a point=1 show("spots",1,h)
+            end)
+        end
+    elseif m.stage=="spots" then
+        title=homes[i][1]
+        hint="Stock : "..(state["raw"..i] or 0).." provisions, "..(state["meal"..i] or 0).." repas, "..(state["water"..i] or 0).." eaux"
+        for b,name in ipairs(spots) do
+            local dest=state[i.."_"..b]
+            local tag=dest and (math.floor(distance(pos,dest)).." m") or "A placer"
+            add(name.."   /   "..tag,function() point=b show("actions",1,h) end)
+        end
+    elseif m.stage=="place" then
+        detail="Confirmer la position actuelle ?"
+        add("Annuler",back)
+        add(p and "Remplacer le point" or "Enregistrer ici",function()
+            mark(i,j,pos) back()
+        end)
+    elseif confirm then
+        if not allowed or confirm.h~=h or confirm.i~=i or confirm.j~=j then
+            back() log("Confirmation annulee") return
+        end
+        detail=confirm.label
+        add("Annuler",back)
+        add("Confirmer",function()
+            local run=confirm.run
+            hide()
+            run()
+        end)
+    else
+        local _,labels,actions=options(i,j,h)
+        hint=not p and "Enregistrer ce point pour l'utiliser" or not near and "Approche-toi a moins de 2,1 m" or
+            not allowed and "Louer ou acheter a la porte" or j==8 and "Les invitations se font a la porte" or hint
+        for k,label in ipairs(labels) do
+            add((allowed and "" or "[Verrouille] ")..label,function()
+                if not allowed then log(hint) return end
+                actions[k]()
+                if confirm then m.row=1 m.signature=nil else hide() end
+            end)
+        end
+        if p then add("Placer le GPS",function() gps(p) hide() end) end
+        add(p and "Deplacer ce point" or "Enregistrer ma position",function() show("place",1,h) end)
+        if j==1 then add("Memoriser ma tenue",function() rememberLook() hide() end) end
+    end
+    -- A changed action list must not redirect a validation to another item.
+    local sig={}
+    for k,r in ipairs(rows) do sig[k]=r[1] end
+    local signature=table.concat(sig,"|")
+    local changed=m.stage~="spots" and m.signature and m.signature~=signature
+    m.signature=signature
+    if changed then m.row=1 end
+    local key=vise.input.just_pressed
+    if key(8) or key(27) or pad("B") then back() return end
+    if key(38) or pad("DPAD_UP") then m.row=m.row-1
+    elseif key(40) or pad("DPAD_DOWN") then m.row=m.row+1 end
+    m.row=(m.row-1)%#rows+1
+    if m.stage=="homes" then detail=status(m.row) end
+    if not render(m,title,detail,rows,hint) or group or changed then return end
+    if key(13) or pad("A") then rows[m.row][2]() end
+end
+
 local function tick(dt)
     dt=math.min(1,math.max(0,dt))
     cooldown=math.max(0,cooldown-dt)
     ttl=math.max(0,ttl-dt)
-    if not N.available() then close() lastHour=nil return end
+    if not N.available() then panel=nil confirm=nil close() lastHour=nil return end
     local h=player()
     local mission=ui.mission_flag and ui.mission_flag()
     if h and not mission and not state.pending and call("CAMERA::IS_SCREEN_FADED_IN","->b") then clock() end
     if not h or unsuitable(h) or mission
         or not call("CAMERA::IS_SCREEN_FADED_IN","->b") or call("ANIMSCENE::_IS_CUTSCENE_PLAYING","->b") then
-        close() confirm=nil
+        panel=nil close() confirm=nil
         if task then task=nil end
         flames(nil,dt)
         routine(nil,nil,dt)
@@ -556,9 +697,19 @@ local function tick(dt)
     end
     local pos=coords(h)
     local pressed=vise.input.just_pressed
-    if pressed("F6") then edit=not edit confirm=nil close() end
+    if not state.pending and (pressed(MENU_KEY) or (vise.input.pad_is_down and vise.input.pad_is_down("LB") and pad("DPAD_RIGHT"))) then
+        edit=false
+        close()
+        if panel then hide()
+        elseif displayReady() then
+            ttl=0
+            show("homes",selected,h)
+        else log("Overlay VISE indisponible") end
+        return
+    end
+    if pressed("F6") then panel=nil edit=not edit confirm=nil close() end
     if state.pending then
-        close() confirm=nil
+        panel=nil close() confirm=nil
         flames(nil,dt)
         routine(nil,nil,dt)
         if pressed("F5") then recover() end
@@ -568,7 +719,8 @@ local function tick(dt)
         advance(h,pos,dt)
         flames(pos,dt)
         routine(h,pos,dt)
-        if edit then
+        if panel then browse(h,pos)
+        elseif edit then
             close()
             if pressed("F1") then selected=selected%4+1 end
             if pressed("F2") then point=point%#spots+1 end
@@ -580,14 +732,14 @@ local function tick(dt)
         if edit then
             vise.ui.draw_text(30,90,"F1 "..homes[selected][1].."  F2 "..spots[point].."  F3 Placer  F4 GPS  F6 Quitter",1,1,1,1)
         end
-        if ttl>0 then vise.ui.draw_text(30,120,notice,1,1,1,1) end
+        if not panel and ttl>0 then vise.ui.draw_text(30,120,notice,1,1,1,1) end
     end
 end
 local previous
 vise.on_tick(function(dt)
     local ok,err=pcall(tick,dt)
     if not ok then
-        close()
+        panel=nil confirm=nil close()
         if previous~=err then log(tostring(err)) previous=err end
     else previous=nil end
 end)
@@ -603,5 +755,5 @@ vise.on_unload(function(reason)
         if guest and guest.req then pcall(call,"VISE::_CREATE_RELEASE","u32->",guest.req) end
     end
 end)
-log("Grassrivers Lifestyle 0.1 | F6 : placer les proprietes")
+log("Grassrivers Lifestyle 0.2 | P : menu | F6 : editeur")
 

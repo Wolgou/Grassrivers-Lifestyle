@@ -74,3 +74,45 @@ balance=20
 for i=1,168 do hour=(hour+1)%24 step() end
 assert(balance==20 and data.hours>=data.due1)
 print("OK: shop, cooking, consumption, unpaid rent")
+
+-- Standalone panel uses virtual key codes and the same transactions as GameUI.
+local drawn={}
+vise.ui={viewport_size=function() return 1280,720 end,
+    draw_rect=function() end,
+    draw_text=function(_,_,s) table.insert(drawn,s) end}
+local function press(k,want)
+    drawn={}
+    step(k)
+    local screen=table.concat(drawn," / ")
+    if want then assert(screen:find(want,1,true),want.." missing in "..screen) end
+end
+local enter,down,back,up=13,40,8,38
+x=0 balance=1000
+press("P") press(nil,"Mes logements")
+press(enter) press(nil,"Porte")
+press(enter) press(nil,"Louer")
+press(enter) press(nil,">  Annuler")
+press(enter) assert(balance==1000)
+press(enter) press(down,">  Confirmer")
+x=10 press(enter) assert(balance==1000)
+press(nil,"[Verrouille] Louer")
+x=0 press(nil) press(enter) press(down) press(enter)
+assert(balance==850 and data.due1==data.hours+168)
+press("P") press(enter) press(down) press(enter)
+press(nil,"[Verrouille] Dormir")
+press(enter) assert(not hash)
+x=5 press(nil) press(enter) assert(hash==0xCCB80502)
+press("P") press(nil,"Interrompre") press(down) press(enter) assert(not hash)
+x=50 press("P") press(down) press(enter) press(enter)
+press(up) press(up,">  Enregistrer ma position") press(enter)
+press(down) press(enter)
+assert(data["2_1"].x==50)
+press(back) press(back) press(back)
+step() assert(labels)
+vise.input.pad_is_down=function(k) return k=="LB" end
+vise.input.pad_just_pressed=function(k) return key==k end
+press("DPAD_RIGHT") press(nil,"Mes logements")
+press("A") press("DPAD_DOWN",">  Lit")
+press("B") press(nil,"Mes logements")
+mission=true press(nil) mission=false press(nil) assert(#drawn==0)
+print("OK: keyboard, controller, placement, proximity, transaction cancellation, task interruption, mission exit")

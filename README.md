@@ -1,8 +1,25 @@
-# Grassrivers Lifestyle · 0.1 alpha
+# Grassrivers Lifestyle · 0.2 alpha
 
 Mod Luau pour le mode histoire hors ligne. Cible technique GTA VI 1.0.2.1 avec VISE, GameUI, stockage et accès au portefeuille. Tests simulés uniquement. Compatibilité VODKA et Bogdy non vérifiée.
 
-## Installation et premier logement
+## Menu rapide
+
+À pied et hors mission, appuie sur **P** pour ouvrir Grassrivers Lifestyle. Le panneau nécessite la surcouche VISE active. Pour mettre à jour la version 0.1, remplace uniquement le script en conservant son nom et tes données.
+
+| Commande | Clavier | Manette |
+| --- | --- | --- |
+| Ouvrir ou fermer | P | Maintenir LB / L1 puis appuyer sur la croix directionnelle droite |
+| Parcourir | Flèches haut et bas | Croix directionnelle haut et bas |
+| Valider | Entrée | A / Croix |
+| Revenir | Retour arrière ou Échap | B / Rond |
+
+Choisis un logement, puis une zone pour afficher les actions. La porte regroupe les contrats et les invitations. La cuisine indique les quantités disponibles. Le menu permet aussi de définir un GPS, de mémoriser une tenue et d'interrompre une activité. Les confirmations s'ouvrent sur **Annuler** par défaut.
+
+**Premier essai sans F6** — Devant un bâtiment accessible, ouvre P, choisis Mobil-home, puis Porte et Enregistrer ma position. Descends sur Enregistrer ici et valide. Choisis ensuite Louer et confirme. Reviens à la liste des points pour enregistrer le lit, la cuisine et les autres emplacements. Il n'y a pas d'adresses préchargées.
+
+Les activités et les contrats sont verrouillés à distance. Approche-toi à moins de 2,1 m du point enregistré. Ferme le panneau pour retrouver les interactions GameUI. Le jeu continue pendant la navigation. Les commandes du jeu peuvent aussi réagir aux touches. Si P est déjà utilisé, modifie la valeur de `MENU_KEY` dans le script, par exemple en `"F11"`, puis recharge-le.
+
+## Installation et premier logement avec l'éditeur F6
 
 1. Sauvegarde ta partie et le dossier de données VISE avant l'essai. Le script peut débiter le portefeuille du jeu.
 2. Télécharge [le script brut](https://raw.githubusercontent.com/Wolgou/Grassrivers-Lifestyle/main/scripts/grassrivers_lifestyle.luau) et place **grassrivers_lifestyle.luau** dans le même dossier scripts VISE que leonida_campfire.luau. Le mod de camping est facultatif. Redémarre le jeu ou recharge les scripts.
