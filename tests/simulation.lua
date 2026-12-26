@@ -37,86 +37,6 @@ local function choose(word)
     error("Missing "..word)
 end
 loadmod()
-step("F6") step("F3")
-x=5 step("F2") step("F3")
-x=10 step("F2") step("F3")
-x=0 step("F6")
-choose("Acheter") choose("Annuler") assert(balance==30000)
-choose("Louer") choose("Confirmer") assert(balance==29850 and data.due1==168)
-x=5 refuse=true
-choose("Dormir 8") for i=1,7 do step() end assert(hour==12)
-refuse=false
-choose("Dormir 6") for i=1,4 do step() end assert(hour==12)
-step() assert(hour==18)
-for i=1,162 do hour=(hour+1)%24 step() end
-assert(balance==29700 and data.due1==336)
-x=0 choose("Acheter") failWrite=true choose("Confirmer")
-assert(balance==14700 and data.pending)
-failWrite=false loadmod() step() step("F5") step("F5")
-assert(balance==14700 and data.own1 and not data.pending)
-choose("Revendre") x=30 step() x=0 step() assert(data.own1)
-choose("Revendre") choose("Confirmer") assert(balance==25200 and not data.own1)
-balance=50 choose("Louer") choose("Confirmer") assert(balance==50 and data.due1==0)
-step() mission=true step() assert(not labels)
-print("OK: placement, contracts, sleep, renewal, recovery, cancellation, resale, low funds, mission")
-mission=false balance=1000
-choose("Louer") choose("Confirmer")
-step("F6")
--- Boutique can be placed farther from home.
-for i=1,9 do step("F2") end
-x=125 step("F3") step("F6")
-choose("provisions") choose("Confirmer") assert(data.raw1==3)
-x=10 choose("Cuisiner") for i=1,6 do step() end
-assert(data.raw1==2 and data.meal1==1)
-choose("Manger") for i=1,4 do step() end
-assert(data.meal1==0)
-balance=20
-for i=1,168 do hour=(hour+1)%24 step() end
-assert(balance==20 and data.hours>=data.due1)
-print("OK: shop, cooking, consumption, unpaid rent")
-
--- Standalone panel uses virtual key codes and the same transactions as GameUI.
-local drawn={}
-vise.ui={viewport_size=function() return 1280,720 end,
-    draw_rect=function() end,
-    draw_text=function(_,_,s) table.insert(drawn,s) end}
-local function press(k,want)
-    drawn={}
-    step(k)
-    local screen=table.concat(drawn," / ")
-    if want then assert(screen:find(want,1,true),want.." missing in "..screen) end
-end
-local enter,down,back,up=13,40,8,38
-x=0 balance=1000
-press("P") press(nil,"Mes logements")
-press(enter) press(nil,"Porte")
-press(enter) press(nil,"Louer")
-press(enter) press(nil,">  Annuler")
-press(enter) assert(balance==1000)
-press(enter) press(down,">  Confirmer")
-x=10 press(enter) assert(balance==1000)
-press(nil,"[Verrouille] Louer")
-x=0 press(nil) press(enter) press(down) press(enter)
-assert(balance==850 and data.due1==data.hours+168)
-press("P") press(enter) press(down) press(enter)
-press(nil,"[Verrouille] Dormir")
-press(enter) assert(not hash)
-x=5 press(nil) press(enter) assert(hash==0xCCB80502)
-press("P") press(nil,"Interrompre") press(down) press(enter) assert(not hash)
-x=50 press("P") press(down) press(enter) press(enter)
-press(up) press(up,">  Enregistrer ma position") press(enter)
-press(down) press(enter)
-assert(data["2_1"].x==50)
-press(back) press(back) press(back)
-step() assert(labels)
-vise.input.pad_is_down=function(k) return k=="LB" end
-vise.input.pad_just_pressed=function(k) return key==k end
-press("DPAD_RIGHT") press(nil,"Mes logements")
-press("A") press("DPAD_DOWN",">  Lit")
-press("B") press(nil,"Mes logements")
-mission=true press(nil) mission=false press(nil) assert(#drawn==0)
-print("OK: keyboard, controller, placement, proximity, transaction cancellation, task interruption, mission exit")
-
 -- No overlay, or a zero-size viewport. Simulate VISE's optional native list.
 local choices,event,row,extension
 package.loaded.list_menu_helpers={
@@ -128,34 +48,6 @@ package.loaded.list_menu_helpers={
         return e,r
     end
 }
-vise.menu={sync=true,poll_cmd=true}
-package.loaded.menu_bridge={new=function()
-    return {add_menu=function() return {add_action=function(_,id,_,_,cb)
-        if id=="open" then extension=cb end
-    end} end,sync=function() return true end,poll=function() end}
-end}
-vise.ui=nil
-loadmod()
-step("P") step() assert(choices[1]:find("Cabane"))
-event,row="picked",2 step() step() assert(choices[1]=="Porte")
-event="back" step() step() assert(choices[1]:find("Cabane"))
-step("P") assert(not choices)
-vise.ui={viewport_size=function() return 0,0 end,draw_rect=function() end,draw_text=function() end}
-step(80) step() assert(choices) step(80)
-vise.input.pad_is_down=function(k) return k=="DPAD_RIGHT" end
-step("LB") step() assert(choices)
-mission=true step() assert(not choices)
-mission=false
-extension() step() step() assert(choices)
-step("F10") assert(not choices)
-vise.native.call=function(n,...)
-    if n=="CLOCK::GET_CLOCK_HOURS" then error("clock unavailable",0) end
-    return call(n,...)
-end
-loadmod() step("F10") step() assert(choices)
-step("P") assert(not choices)
-print("OK: native list, missing overlay, zero viewport, VK_P, reversed combo, Extensions, F10, clock error")
-
 -- Underground integration: use real menu callbacks and simulated GameUI groups.
 vise.native.call=call
 data={hours=0}
@@ -289,3 +181,63 @@ step() step()
 pick("Valider : pin 13") pick("Enregistrer la note")
 assert(data.lore2[1]=="pin 13")
 print("OK: keyboard input including P, spaces, numbers and backspace")
+
+-- No HUD, native list or menu bridge: use only the game's group prompts.
+package.loaded.list_menu_helpers=nil
+package.preload.list_menu_helpers=function() error("module missing",0) end
+data={hours=0,due1=1,own2=true}
+local initial=balance
+loadmod() step()
+choose("Ouvrir Underground") step() step()
+assert(labels[1]:find("Ecrire"))
+choose("Suivant") step() step() assert(labels[1]:find("Carnet"))
+step("F10") hour=(hour+1)%24 step()
+assert(data.due1==1 and data.own2 and balance==initial)
+step("F10") step() assert(labels[1]:find("Ecrire"))
+step("F10")
+print("OK: startup prompt, GameUI fallback, F10 and no rent")
+local hud={}
+vise.ui={viewport_size=function() return 1920,1080 end,draw_rect=function() end,
+    draw_text=function(_,_,s) table.insert(hud,s) end}
+local function expectHud(k,want)
+    hud={} step(k) step()
+    assert(table.concat(hud,"|"):find(want,1,true),table.concat(hud,"|"))
+end
+loadmod()
+expectHud("F11","Grassrivers Underground")
+step("F11")
+expectHud(122,"Zones et receleurs")
+step("F11")
+expectHud("P","Ecrire ou placer")
+step("P")
+vise.input.pad_is_down=function(k) return k=="LB" end
+vise.input.pad_just_pressed=function(k) return key==k end
+expectHud("DPAD_RIGHT","Inventaire")
+step("F11")
+vise.input.pad_just_pressed=nil
+vise.input.pad_is_down=function() return true end
+expectHud(nil,"Inventaire")
+step("F11")
+vise.input.pad_is_down=nil
+mission=true
+expectHud("F11","Mission en cours")
+mission=false step()
+vise.native.available=function() return false end
+expectHud("P","Natives VISE indisponibles")
+vise.native.available=function() return true end
+step()
+vise.storage.get=function() error("read failed",0) end
+loadmod()
+expectHud("F11","Stockage VISE indisponible")
+print("OK: F11, numeric VK, P, pad edges, held combo, mission, native and storage diagnostics")
+vise.storage.get=function() return data end
+loadmod() step("F11") step() step("F10") step()
+assert(labels[1]:find("Ecrire"))
+step(40) step() assert(labels[1]:find("Carnet"))
+step(13) step() assert(labels[1]:find("Aucune note"))
+step(8) step() assert(labels[1]:find("Ecrire"))
+step("F10") assert(not labels)
+print("OK: switch to fallback, arrow navigation, enter, back and close")
+loadmod() step("F11") step() expectHud(13,"Mes notes")
+expectHud(8,"Grassrivers Underground")
+print("OK: HUD submenu default row and back")
