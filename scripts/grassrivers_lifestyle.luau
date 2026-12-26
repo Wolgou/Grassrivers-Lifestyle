@@ -1,0 +1,607 @@
+-- Grassrivers Lifestyle 0.1 | VISE Luau | Solo
+local homes={
+    {"Cabane sur pilotis",15000,150},
+    {"Mobil-home",8000,80},
+    {"Maison de pecheur",25000,250},
+    {"Maison rurale",45000,400}
+}
+local spots={"Porte","Lit","Cuisine","Douche","Salon","Ponton","Feu","Invite","Parking","Boutique"}
+local N=vise.native
+local call=N.call
+local selected,point=1,1
+local cooldown,notice,ttl=0,"",0
+local function log(s)
+    vise.log("[Grassrivers] "..s)
+    notice,ttl=s,4
+end
+local function copy(t)
+    local r={}
+    for k,v in pairs(t) do r[k]=v end
+    return r
+end
+local state=vise.storage.get("homes1") or {hours=0}
+local function save(d)
+    local ok,written=pcall(vise.storage.set,"homes1",d)
+    if ok and written==true then state=d return true end
+    log("Echec de sauvegarde VISE")
+    return false
+end
+local function change(patch)
+    if state.pending then log("Transaction interrompue : voir README") return false end
+    local d=copy(state)
+    for k,v in pairs(patch) do d[k]=v end
+    return save(d)
+end
+local function cash(delta)
+    if not vise.native.resolve("VISE::_ADD_CASH") then return nil end
+    local ok,n=pcall(vise.native.call,"VISE::_ADD_CASH","u32,i64->i64",0x96F2DE61,delta)
+    if ok and type(n)=="number" and n>=0 and n<=999999999 then return n end
+end
+-- Record both possible outcomes. Never repeat a wallet operation after a crash.
+local function pay(delta,patch)
+    if state.pending then return end
+    local before=cash(0)
+    if not before then log("Portefeuille indisponible") return end
+    if before+delta<0 or before+delta>999999999 then log("Solde incompatible") return end
+    local journal=copy(state)
+    journal.pending={before=before,after=before+delta,patch=patch}
+    if not save(journal) then return end
+    local after=cash(delta)
+    if after~=before+delta then log("Paiement incertain : voir README") return end
+    local d=copy(state)
+    d.pending=nil
+    for k,v in pairs(patch) do d[k]=v end
+    if save(d) then log("Solde : $"..after) return true end
+end
+local function recover()
+    local p=state.pending
+    if not p then return end
+    local now=cash(0)
+    local d=copy(state)
+    if now==p.after then
+        for k,v in pairs(p.patch) do d[k]=v end
+    elseif now~=p.before then log("Solde ambigu : transaction bloquee") return end
+    d.pending=nil
+    if save(d) then log("Journal rapproche du solde") end
+end
+local function distance(a,b)
+    if not a or not b then return math.huge end
+    return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2)
+end
+local function coords(h)
+    local x,y,z=call("ENTITY::GET_ENTITY_COORDS","h,b->v3",h,true)
+    return {x=x,y=y,z=z}
+end
+local function active(i)
+    return state["own"..i] or (state["due"..i] or 0)>state.hours
+end
+local function mark(i,j,pos)
+    local key=i.."_"..j
+    if j~=1 and j~=10 and distance(pos,state[i.."_1"])>85 then log("Porte requise a moins de 85 m") return end
+    if j==1 and state[key] and distance(pos,state[key])>5 then log("Porte deja fixee") return end
+    for a=1,4 do
+        for b=1,#spots do
+            local k=a.."_"..b
+            if k~=key and distance(pos,state[k])<1.5 then log("Espacer les points de 1.5 m") return end
+        end
+    end
+    if change({[key]=pos}) then log(homes[i][1].." / "..spots[j].." OK") end
+end
+local lastHour
+local function clock()
+    local h=call("CLOCK::GET_CLOCK_HOURS","->i32")
+    if lastHour and h~=lastHour then
+        local elapsed=(h-lastHour)%24
+        if not change({hours=state.hours+elapsed}) then return end
+        for i,v in ipairs(homes) do
+            local due=state["due"..i]
+            if due and due>state.hours-elapsed and due<=state.hours and not state["own"..i] then
+                if not pay(-v[3],{["due"..i]=due+168}) then log(v[1].." : bail suspendu") end
+            end
+        end
+    end
+    lastHour=h
+end
+-- Actor safeguards and outfit transfer adapted from Wolgou/Leonida-Fire-Camp 0.9.0.
+local guest
+local CFG={spawnTimeout=12}
+local SIT_HASH=0x74A70E3A -- sit_ground
+-- Actual 64-bit model keys, not protagonist PERSCHAR identities.
+-- Kerosene research: player_story000_00 (Lucia) / _01 (Jason).
+local guestModels={
+    lucia={name="player_story000_00",key="0x6B13B6B43F959856",character=0xD058819F}, -- vise-validate: model-hash
+    jason={name="player_story000_01",key="0xFBF1DAE41545B75D",character=0x072B3FF4}, -- vise-validate: model-hash
+}
+local function valid(h) return h ~= nil and vise.native.handle_valid(h) end
+local function exists(h)
+    return valid(h) and vise.native.call("ENTITY::DOES_ENTITY_EXIST", "h->b", h)
+end
+local function signed32(n)
+    if n >= 2147483648 then return n - 4294967296 end
+    return n
+end
+local function player()
+    local h = vise.native.call("PLAYER::PLAYER_PED_ID", "->h")
+    if not exists(h) then return nil end
+    return h
+end
+local function unsuitable(h)
+    return vise.native.call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false,false,false)
+        or vise.native.call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", h, true)
+        or vise.native.call("ENTITY::IS_ENTITY_IN_WATER", "h->b", h)
+end
+local function deleteOwned(h)
+    if exists(h) then
+        vise.native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h,true,true)
+        vise.native.call("ENTITY::DELETE_ENTITY", "buf->", buffer.fromstring(h))
+    end
+end
+local function protectedActor(h)
+    if h==player() or vise.native.call("PED::IS_PED_A_PLAYER","h->b",h) then return true end
+    local partner=vise.native.call("PLAYER::_GET_PARTNER_PED","->h")
+    if valid(partner) and h==partner then return true end
+    local record=vise.native.call("PERSCHAR::_GET_PERSCHAR_INDEX_FROM_PED_INDEX","h->h",h)
+    return valid(record) and vise.native.call("PERSCHAR::_IS_PERSISTENT_CHARACTER_VALID","h->b",record)
+end
+-- Only collections allocated here are released. A remembered outfit is single-use.
+local remembered={}
+local function releaseLook(c)
+    if c~=nil then
+        local ok=pcall(vise.native.call,"MISC::_RELEASE_OUTFIT_COLLECTION","i32->",c)
+        if not ok then log("LOOK: liberation impossible.") end
+    end
+end
+local function copyLook(h,model)
+    if not exists(h) then return nil end
+    local actual=vise.native.call("ENTITY::GET_ENTITY_MODEL","h->u64",h)
+    if type(actual)~="string" or actual:upper()~=model:upper() then return nil end
+    for _,n in ipairs({"MISC::_REQUEST_OUTFIT_COLLECTION","MISC::_RELEASE_OUTFIT_COLLECTION",
+        "MISC::_COPY_PED_OUTFIT_TO_COLLECTION","VISE::_LOAD_OUTFIT_COLLECTION",
+        "MISC::_GET_APPEARANCE_OF_OUTFIT_COLLECTION","MISC::_HAS_OUTFIT_REQUEST_LOADED",
+        "INVENTORY::_APPLY_INVENTORY_ITEM_TO_PED"}) do
+        if not vise.native.resolve(n) then log("LOOK: API absente "..n); return nil end
+    end
+    local c=vise.native.call("MISC::_REQUEST_OUTFIT_COLLECTION","->i32")
+    if type(c)~="number" or c==-1 then return nil end
+    local ok,copied=pcall(vise.native.call,"MISC::_COPY_PED_OUTFIT_TO_COLLECTION","h,i32->b",h,c)
+    if ok and copied then return c end
+    releaseLook(c)
+end
+local function rememberLook()
+    local h=player()
+    if not h then return end
+    for name,m in pairs(guestModels) do
+        local c=copyLook(h,m.key)
+        if c then
+            releaseLook(remembered[name])
+            remembered[name]=c
+            log("LOOK: tenue memorisee pour "..name)
+            return
+        end
+    end
+    log("LOOK: copie impossible.")
+end
+local function clearLook(g)
+    releaseLook(g.look)
+    g.look=nil
+    g.lookReq=nil
+end
+local function startLook(g)
+    g.look=remembered[g.name]
+    remembered[g.name]=nil
+    if not g.look then
+        local src=vise.native.call("PLAYER::_GET_PARTNER_PED","->h")
+        if src~=g.handle and src~=player() then g.look=copyLook(src,g.model) end
+    end
+    if not g.look or not vise.native.call("VISE::_LOAD_OUTFIT_COLLECTION","i32->b",g.look) then
+        clearLook(g)
+        log("LOOK: tenue par defaut. Memoriser la tenue avant de changer de personnage.")
+    end
+end
+local function pollLook(g)
+    if g.elapsed>=5 then log("LOOK: delai depasse."); return true end
+    g.lookReq=g.lookReq or vise.native.call("MISC::_GET_APPEARANCE_OF_OUTFIT_COLLECTION","i32->h",g.look)
+    if not vise.native.call("MISC::_HAS_OUTFIT_REQUEST_LOADED","h->b",g.lookReq) then return false end
+    local actual=vise.native.call("ENTITY::GET_ENTITY_MODEL","h->u64",g.handle)
+    if type(actual)~="string" or actual:upper()~=g.model:upper() then return true end
+    local applied=vise.native.call("INVENTORY::_APPLY_INVENTORY_ITEM_TO_PED","h,h,b->b",g.handle,g.lookReq,false)
+    log("LOOK: application "..g.name.."="..tostring(applied))
+    return true
+end
+local function guestTick(dt)
+    local g=guest
+    if not g then return true end
+    g.elapsed=g.elapsed+math.min(math.max(dt,0),1)
+    if g.req then
+        local status,h=vise.native.call("VISE::_CREATE_RESULT","u32->i32,h",g.req)
+        if status==1 then
+            if g.elapsed>CFG.spawnTimeout and not g.dismiss then g.dismiss=true; log("INVITE_TIMEOUT: requete "..g.req.." ; attente du handle pour nettoyage.") end
+            return false
+        end
+        vise.native.call("VISE::_CREATE_RELEASE","u32->",g.req)
+        g.req=nil
+        if status~=2 or not valid(h) then guest=nil; log("INVITE_RESULT: etat="..tostring(status).." handle valide="..tostring(valid(h))); return true end
+        g.handle=h; g.elapsed=0
+        -- Never mutate or delete a playable/persistent story actor even if the host returns one.
+        if not exists(h) or protectedActor(h) then
+            guest=nil; log("INVITE_PROTECTED: acteur non garanti temporaire ; aucune modification."); return true
+        end
+        local returnedModel=vise.native.call("ENTITY::GET_ENTITY_MODEL","h->u64",h)
+        if type(returnedModel)~="string" or returnedModel:upper()~=g.model:upper() then
+            guest=nil; log("INVITE_MODEL_MISMATCH: attendu="..g.model.." obtenu="..tostring(returnedModel).."; acteur laisse intact.")
+            return true
+        end
+        if not g.dismiss and not unsuitable(h) then
+            if not pcall(startLook,g) then clearLook(g); log("LOOK: copie refusee.") end
+            -- Async spawned peds can remain invisible unless explicitly shown.
+            vise.native.call("ENTITY::SET_ENTITY_VISIBLE","h,b->",h,true)
+            vise.native.call("ENTITY::SET_ENTITY_ALPHA","h,i32,b->",h,255,false)
+            vise.native.call("TASK::TASK_START_SCENARIO_IN_PLACE_HASH","h,u32,i32,b,u32,f32,b->",h,SIT_HASH,30000,true,0,-1.0,false)
+            g.sitting=true
+            log("INVITE_READY: "..g.name.." modele="..g.model.." ; scenario assis demande.")
+        else g.dismiss=true end
+    end
+    if g.handle then
+        if not exists(g.handle) then clearLook(g); guest=nil; return true end
+        if protectedActor(g.handle) then
+            clearLook(g); guest=nil; log("Invite devenu personnage protege : aucune suppression."); return true
+        end
+        if g.dismiss or unsuitable(g.handle) or g.elapsed>900 then
+            clearLook(g)
+            local actual=vise.native.call("ENTITY::GET_ENTITY_MODEL","h->u64",g.handle)
+            if type(actual)~="string" or actual:upper()~=g.model:upper() then
+                guest=nil; log("INVITE_MODEL_MISMATCH: suppression annulee.")
+                return true
+            end
+            deleteOwned(g.handle)
+            if not exists(g.handle) then clearLook(g); guest=nil; return true end
+            return false
+        elseif g.look then
+            local ok,done=pcall(pollLook,g)
+            if not ok then log("LOOK: erreur "..tostring(done)) end
+            if not ok or done then clearLook(g) end
+        end
+    end
+    return guest==nil
+end
+local function currentLead()
+    if not vise.native.resolve("PLAYER::_GET_PLAYER_CHARACTER_HASH") or not vise.native.resolve("PLAYER::GET_PLAYER_INDEX") then return nil end
+    local idx=vise.native.call("PLAYER::GET_PLAYER_INDEX","->i32")
+    if type(idx)~="number" or idx<0 then return nil end
+    local hash=vise.native.call("PLAYER::_GET_PLAYER_CHARACTER_HASH","i32->u32",idx)
+    for name,model in pairs(guestModels) do if hash==model.character then return name end end
+    return nil
+end
+local inviteNatives={"VISE::_CREATE_PED_TRACKED","VISE::_CREATE_RESULT","VISE::_CREATE_RELEASE",
+    "STREAMING::IS_MODEL_IN_CDIMAGE","STREAMING::IS_MODEL_A_PED","PED::IS_PED_A_PLAYER",
+    "PLAYER::_GET_PARTNER_PED","PERSCHAR::_GET_PERSCHAR_INDEX_FROM_PED_INDEX","PERSCHAR::_IS_PERSISTENT_CHARACTER_VALID",
+    "TASK::TASK_START_SCENARIO_IN_PLACE_HASH","ENTITY::GET_ENTITY_MODEL","ENTITY::SET_ENTITY_VISIBLE","ENTITY::SET_ENTITY_ALPHA"}
+local function invite(name,anchor)
+    if not guestModels[name] then return end
+    for _,native in ipairs(inviteNatives) do
+        if not vise.native.resolve(native) then log("INVITE_API_MISSING: "..native); return end
+    end
+    local model=guestModels[name].key
+    local h=player()
+    local own=vise.native.call("ENTITY::GET_ENTITY_MODEL","h->u64",h)
+    local lead=currentLead()
+    log("INVITE_CHECK: nom="..name.." model="..model.." lead="..tostring(lead).." joueur="..tostring(own))
+    if lead==name or (type(own)=="string" and own:upper()==model:upper()) then
+        log("INVITE_SELF: choisir l'autre personnage."); return
+    end
+    if not lead and type(own)~="string" then log("INVITE_ID_UNKNOWN: identite du joueur non verifiable."); return end
+    local present=vise.native.call("STREAMING::IS_MODEL_IN_CDIMAGE","u64->b",model)
+    local isPed=vise.native.call("STREAMING::IS_MODEL_A_PED","u64->b",model)
+    log("INVITE_MODEL: cdimage="..tostring(present).." ped="..tostring(isPed))
+    if not present or not isPed then log("INVITE_MODEL_UNAVAILABLE: "..model); return end
+    local px,py,pz=vise.native.call("ENTITY::GET_ENTITY_COORDS","h,b->v3",h,true)
+    local x,y,z=anchor.x,anchor.y,anchor.z
+    local dx,dy=x-px,y-py
+    if dx*dx+dy*dy<0.7 then log("Reculer du siege invite") return end
+    -- Heading zero is north. Face the player from the marked spot.
+    local angle=math.atan2 and math.atan2(dx,-dy) or math.atan(dx,-dy)
+    local heading=math.deg(angle)%360
+    local req=vise.native.call("VISE::_CREATE_PED_TRACKED","u64,v3,f32->u32",model,x,y,z+0.1,heading)
+    log("INVITE_REQUEST: "..tostring(req))
+    if not req or req==0 then log("INVITE_REFUSED: demande VISE refusee, verifier version/chargeur et vise.log."); return end
+    guest={req=req,name=name,model=model,elapsed=0}
+end
+
+local task,fire,group,confirm
+local function stop()
+    local t=task
+    task=nil
+    if t and player()==t.h and call("PED::IS_PED_USING_SCENARIO_HASH","h,u32->b",t.h,t.hash) then
+        call("TASK::CLEAR_PED_TASKS","h,b->",t.h,false)
+    end
+end
+local function start(h,i,hash,duration,effect)
+    if task or call("PED::IS_PED_USING_ANY_SCENARIO","h,b->b",h,false) then return end
+    call("TASK::TASK_START_SCENARIO_IN_PLACE_HASH","h,u32,i32,b,u32,f32,b->",h,hash,(duration+7)*1000,true,0,-1.0,false)
+    task={h=h,i=i,hash=hash,duration=duration,effect=effect,pos=coords(h),wait=0,seen=0}
+end
+local function advance(h,pos,dt)
+    local t=task
+    if not t then return end
+    if t.h~=h or distance(t.pos,pos)>3 or not active(t.i) then stop() return end
+    if call("PED::IS_PED_USING_SCENARIO_HASH","h,u32->b",h,t.hash) then
+        t.seen=t.seen+dt
+        if t.seen>=t.duration then
+            stop()
+            if t.effect then t.effect() end
+        end
+    else
+        t.wait=t.wait+dt
+        if t.wait>5 or t.seen>0 then stop() log("Animation indisponible ou interrompue") end
+    end
+end
+local function extinguish()
+    if not fire then return end
+    if fire.fx then call("GRAPHICS::STOP_PARTICLE_FX_LOOPED","i32->",fire.fx) end
+    call("STREAMING::REMOVE_NAMED_PTFX_ASSET","u32->",fire.asset)
+    fire=nil
+end
+local function flames(pos,dt)
+    local f=fire
+    if not f then return end
+    local p=f.pos
+    f.age=f.age+dt
+    if distance(pos,p)>60 or not active(f.i) then extinguish() return end
+    if not f.fx then
+        if f.age>8 then extinguish() log("Effet indisponible") return end
+        if not call("STREAMING::HAS_NAMED_PTFX_ASSET_LOADED","u32->b",f.asset) then return end
+        call("GRAPHICS::USE_PARTICLE_FX_ASSET","i32->",signed32(f.asset))
+        local fx=call("GRAPHICS::_START_PTFX_LOOPED_AT_COORD","i32,v3,v3,f32,b,b,b,b,i32->i32",
+            signed32(vise.joaat("ent_amb_fire_campfire")),p.x,p.y,p.z,0,0,0,1,false,false,false,false,0)
+        if not fx or fx<=0 then extinguish() return end
+        f.fx=fx
+    end
+    call("GRAPHICS::DRAW_LIGHT_WITH_RANGE","v3,i32,i32,i32,f32,f32->",p.x,p.y,p.z+0.5,255,124,49,6,2+0.25*math.sin(11*f.age))
+end
+local function visit(i,h)
+    local p=state[i.."_8"]
+    if distance(p,coords(h))>35 and p then log("Point Invite trop loin") return end
+    if not p then log("Marquer un point Invite") return end
+    local lead=currentLead()
+    if not lead then log("Personnage inconnu") return end
+    local partner=call("PLAYER::_GET_PARTNER_PED","->h")
+    if exists(partner) and distance(coords(partner),p)<40 then log("Partenaire deja sur place") return end
+    invite(lead=="jason" and "lucia" or "jason",p)
+    if guest then guest.home=i guest.owner=h guest.next=30 end
+end
+local function routine(h,pos,dt)
+    if not guest then return end
+    if guest.owner~=h or not active(guest.home) or distance(pos,state[guest.home.."_8"])>65 then guest.dismiss=true end
+    guestTick(dt)
+    local g=guest
+    if not g or g.dismiss or not g.handle or g.elapsed<g.next then return end
+    g.next=g.elapsed+30
+    local model=call("ENTITY::GET_ENTITY_MODEL","h->u64",g.handle)
+    if type(model)~="string" or model:upper()~=g.model:upper() then guest=nil return end
+    local hour=lastHour or 12
+    local hash=(hour>=23 or hour<6) and 0xCCB80502 or ({SIT_HASH,0xCC094284,0x9074D356})[math.random(3)]
+    call("TASK::TASK_START_SCENARIO_IN_PLACE_HASH","h,u32,i32,b,u32,f32,b->",g.handle,hash,28000,true,0,-1.0,false)
+end
+local function gps(p)
+    if p then call("HUD::_SET_NEW_WAYPOINT_AT_COORD","f32,f32,f32,i32->",p.x,p.y,p.z,0)
+    else log("Point non enregistre") end
+end
+local function options(i,j,h)
+    local v=homes[i]
+    local labels,actions={},{}
+    local function add(label,fn)
+        table.insert(labels,label)
+        table.insert(actions,fn)
+    end
+    local title=v[1].." / "..spots[j]
+    local own,due="own"..i,"due"..i
+    local raw,meal,water="raw"..i,"meal"..i,"water"..i
+    local function count(k) return state[k] or 0 end
+    local function transaction(label,amount,patch)
+        add(label,function() confirm={i=i,j=j,h=h,label=label,run=function() pay(amount,patch) end} end)
+    end
+    local function cook()
+        if count(raw)<1 then log("Pecher ou acheter des provisions") return end
+        start(h,i,0x53DFBB0E,6,function()
+            change({[raw]=count(raw)-1,[meal]=count(meal)+1})
+        end)
+    end
+    if task then
+        add("Interrompre",stop)
+    elseif confirm then
+        title=confirm.label
+        add("Confirmer",confirm.run)
+        add("Annuler",function() end)
+    elseif j==1 then
+        if not active(i) then transaction("Louer $"..v[3].." / semaine",-v[3],{[due]=state.hours+168}) end
+        if state[own] then
+            local price=math.floor(v[2]*0.7)
+            transaction("Revendre $"..price,price,{[own]=false,[due]=0})
+        else
+            transaction("Acheter $"..v[2],-v[2],{[own]=true,[due]=0})
+            if active(i) then transaction("Resilier ("..(state[due]-state.hours).." h)",0,{[due]=0}) end
+        end
+        if active(i) then
+            add(guest and "Terminer la visite" or "Inviter mon partenaire",function()
+                if guest then guest.dismiss=true else visit(i,h) end
+            end)
+            add("GPS boutique",function() gps(state[i.."_10"]) end)
+        end
+    elseif j==2 then
+        for _,hours in ipairs({3,6,8}) do
+            add("Dormir "..hours.." h",function()
+                start(h,i,0xCCB80502,5,function()
+                    call("CLOCK::ADD_TO_CLOCK_TIME","i32,i32,i32->",hours,0,0)
+                end)
+            end)
+        end
+        add("Telephone",function() start(h,i,0x9074D356,30) end)
+    elseif j==3 then
+        add("Cuisiner ("..count(raw)..")",cook)
+        local function consume(k,name,hash)
+            add(name.." ("..count(k)..")",function()
+                if count(k)<1 then log("Stock vide") return end
+                start(h,i,hash,4,function() change({[k]=count(k)-1}) end)
+            end)
+        end
+        consume(meal,"Manger",0xA399EA23)
+        consume(water,"Boire",0x68AA60CB)
+    elseif j==4 then
+        add("Prendre une douche",function() start(h,i,0x5B1C6AD5,12) end)
+    elseif j==5 then
+        add("Regarder la television",function() start(h,i,0xA16BAC02,40) end)
+        add("Se reposer",function() start(h,i,0xC244946D,30) end)
+        add("Memoriser ma tenue",rememberLook)
+        if guest and guest.home==i and guest.handle then
+            add("Boire ensemble",function()
+                if distance(coords(guest.handle),coords(h))>5 then log("Rapprochez-vous") return end
+                if protectedActor(guest.handle) then return end
+                start(h,i,0xCC094284,12)
+                if task then
+                    guest.next=guest.elapsed+15
+                    call("TASK::TASK_START_SCENARIO_IN_PLACE_HASH","h,u32,i32,b,u32,f32,b->",guest.handle,0xCC094284,14000,true,0,-1.0,false)
+                end
+            end)
+        end
+    elseif j==6 then
+        add("Pecher",function()
+            if not state.rod then log("Acheter une canne a la boutique") return end
+            start(h,i,0x9BD450A8,12,function()
+                if math.random(4)==1 then log("Le poisson a file")
+                elseif change({[raw]=count(raw)+1}) then log("Poisson range en cuisine") end
+            end)
+        end)
+        add("GPS parking",function() gps(state[i.."_9"]) end)
+    elseif j==7 then
+        add(fire and "Eteindre le feu" or "Allumer le feu",function()
+            if fire then extinguish() return end
+            local asset=vise.joaat("ent_core_amb")
+            call("STREAMING::REQUEST_NAMED_PTFX_ASSET","u32->",asset)
+            fire={i=i,pos=state[i.."_7"],asset=asset,age=0}
+        end)
+        if fire and fire.i==i then add("Griller un poisson",cook) end
+        add("S'asseoir",function() start(h,i,SIT_HASH,40) end)
+    elseif j==9 then
+        add("GPS ponton",function() gps(state[i.."_6"]) end)
+        add("GPS maison",function() gps(state[i.."_1"]) end)
+    elseif j==10 then
+        transaction("3 provisions $12",-12,{[raw]=count(raw)+3})
+        transaction("6 eaux $6",-6,{[water]=count(water)+6})
+        if not state.rod then transaction("Canne $45",-45,{rod=true}) end
+    end
+    return title,labels,actions
+end
+
+local ui=vise.gameui or {}
+local function close()
+    if group then
+        local ok,done,err=pcall(ui.group_close,group.id)
+        if ok and (done or err=="not_found") then group=nil
+        else group.stale=true end
+    end
+end
+local function prompt(h,pos,dt)
+    local i,j,best=nil,nil,2.1
+    for a=1,4 do
+        for b=1,#spots do
+            if b~=8 and (b==1 or active(a)) then
+                local d=distance(pos,state[a.."_"..b])
+                if d<best then i,j,best=a,b,d end
+            end
+        end
+    end
+    if task then i,j=task.i,2 end
+    if confirm and (confirm.i~=i or confirm.j~=j or confirm.h~=h) then confirm=nil end
+    if not ui.group then return end
+    local gen=ui.generation and ui.generation()
+    if group and group.gen~=gen then group=nil confirm=nil end
+    if not i or (ui.available and not ui.available()) then close() return end
+    local title,labels,actions=options(i,j,h)
+    local key=i.."_"..j..title..table.concat(labels,"|")
+    if group and (group.stale or group.key~=key or group.h~=h or group.age>22) then close() return end
+    if cooldown>0 then return end
+    if not group then
+        local id=ui.group(title,labels)
+        if type(id)=="number" and id>0 then group={id=id,key=key,h=h,age=0,gen=gen}
+        else cooldown=1 end
+        return
+    end
+    group.age=group.age+dt
+    local slot,err=ui.group_poll(group.id)
+    if slot==0 then return end
+    if actions[slot] then
+        group=nil
+        confirm=nil
+        cooldown=0.4
+        actions[slot]()
+    elseif err=="not_found" then group=nil
+    else close() cooldown=1 end
+end
+local edit=false
+local function tick(dt)
+    dt=math.min(1,math.max(0,dt))
+    cooldown=math.max(0,cooldown-dt)
+    ttl=math.max(0,ttl-dt)
+    if not N.available() then close() lastHour=nil return end
+    local h=player()
+    local mission=ui.mission_flag and ui.mission_flag()
+    if h and not mission and not state.pending and call("CAMERA::IS_SCREEN_FADED_IN","->b") then clock() end
+    if not h or unsuitable(h) or mission
+        or not call("CAMERA::IS_SCREEN_FADED_IN","->b") or call("ANIMSCENE::_IS_CUTSCENE_PLAYING","->b") then
+        close() confirm=nil
+        if task then task=nil end
+        flames(nil,dt)
+        routine(nil,nil,dt)
+        return
+    end
+    local pos=coords(h)
+    local pressed=vise.input.just_pressed
+    if pressed("F6") then edit=not edit confirm=nil close() end
+    if state.pending then
+        close() confirm=nil
+        flames(nil,dt)
+        routine(nil,nil,dt)
+        if pressed("F5") then recover() end
+        notice="Paiement interrompu. Lire README avant F5"
+        ttl=1
+    else
+        advance(h,pos,dt)
+        flames(pos,dt)
+        routine(h,pos,dt)
+        if edit then
+            close()
+            if pressed("F1") then selected=selected%4+1 end
+            if pressed("F2") then point=point%#spots+1 end
+            if pressed("F3") then mark(selected,point,pos) end
+            if pressed("F4") then gps(state[selected.."_"..point]) end
+        elseif not state.pending then prompt(h,pos,dt) end
+    end
+    if vise.ui and (not vise.ui.available or vise.ui.available()) then
+        if edit then
+            vise.ui.draw_text(30,90,"F1 "..homes[selected][1].."  F2 "..spots[point].."  F3 Placer  F4 GPS  F6 Quitter",1,1,1,1)
+        end
+        if ttl>0 then vise.ui.draw_text(30,120,notice,1,1,1,1) end
+    end
+end
+local previous
+vise.on_tick(function(dt)
+    local ok,err=pcall(tick,dt)
+    if not ok then
+        close()
+        if previous~=err then log(tostring(err)) previous=err end
+    else previous=nil end
+end)
+vise.on_unload(function(reason)
+    close()
+    if reason=="shutdown" or not N.available() then return end
+    pcall(stop)
+    pcall(extinguish)
+    for _,c in pairs(remembered) do releaseLook(c) end
+    if guest then
+        guest.dismiss=true
+        pcall(guestTick,0)
+        if guest and guest.req then pcall(call,"VISE::_CREATE_RELEASE","u32->",guest.req) end
+    end
+end)
+log("Grassrivers Lifestyle 0.1 | F6 : placer les proprietes")
+
