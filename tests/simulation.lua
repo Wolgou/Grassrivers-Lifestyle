@@ -61,9 +61,9 @@ local function pick(label)
     end
     error("Missing "..label.." in "..table.concat(choices or {},"|"))
 end
-step("F11") pick("Zones et") pick("Placer Zone") pick("Placer ici")
+step("F11") pick("Zones et") pick("Deplacer Zone") pick("Placer ici")
 assert(data.zone1.x==100)
-x=200 pick("Receleur : Cypress") pick("Placer Cypress") pick("Placer ici")
+x=200 pick("Receleur : Cypress") pick("Deplacer Cypress") pick("Placer ici")
 assert(data.buyer1.x==200)
 step("F11")
 x=300
@@ -252,7 +252,7 @@ package.loaded.list_menu_helpers={
 }
 vise.ui=nil
 x=600 hour=12 balance=0 data={hours=0,story1={"legacy"}}
-loadmod() step("F11") pick("externes (4)") pick("Test : Dimanche")
+loadmod() step("F11") pick("externes (12)") pick("Test : Dimanche")
 choose("Lire la note") step() assert(choices[1]:find("débranché"))
 pick("Refermer") choose("Examiner") choose("Rendre")
 assert(not data.done_ext_roy_june and not data.foundext_roy_june and balance==0)
@@ -278,3 +278,44 @@ math.random=rand
 external.scenarios[1].zone=45
 loadmod() step("F11") pick("externes (0)") pick("Aucun fichier valide")
 print("OK: imported UTF-8 module, preview, notes, both endings, local slots and invalid data fallback")
+
+-- Quest through the actual GPS and interaction endpoints. No manual placement.
+external.scenarios[1].zone=nil
+local y,z,target
+vise.native.call=function(n,s,a,b,c)
+    if n=="ENTITY::GET_ENTITY_COORDS" then return x,y,z end
+    if n=="HUD::_SET_NEW_WAYPOINT_AT_COORD" then target={a,b,c} return end
+    return call(n,s,a,b,c)
+end
+local function travel(label)
+    target=nil
+    step("F11") pick(label)
+    assert(target,label)
+    x,y,z=target[1],target[2],target[3]
+    for i=1,10 do step() end
+end
+local function investigate(label,answer,i)
+    travel(label)
+    if i~=1 then choose("Lire la note") step() pick("Refermer") end
+    choose("Examiner") choose(answer)
+    assert(data["done_ext_serra_0"..i])
+end
+for ending=7,8 do
+    x,y,z=0,0,0 hour=12 data={hours=0} loadmod()
+    travel("GPS Cypress") assert(x==-6302.8 and labels[1]:find("Vendre"))
+    travel("GPS Blackwater") assert(x==-3553.2 and labels[1]:find("Vendre"))
+    travel("GPS : Note") assert(x==-2667.2)
+    choose("Lire la note") step() pick("Refermer")
+    assert(data.foundext_serra_01 and not data.done_ext_serra_01)
+    loadmod() travel("Kingfishers") assert(labels[1]=="Voir le lieu")
+    hour=22
+    investigate("Kingfishers","Prévenir",1)
+    investigate("Grassrivers Center","Écouter",2)
+    investigate("Royal Bay","Montrer",3)
+    investigate("Marshland","Comparer",4)
+    investigate("Marina Building","Transmettre",5)
+    investigate("Kingfishers",ending==7 and "Couper" or "Frapper",6)
+    investigate(ending==7 and "Grassrivers Center" or "Cafe & Deli",ending==7 and "Rester" or "Reconduire",ending)
+    assert(not data["done_ext_serra_0"..(15-ending)])
+end
+print("OK: default buyers, start note, reload, time gate, GPS on both quest routes")

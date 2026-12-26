@@ -1,5 +1,5 @@
--- Grassrivers Underground 0.5.0 | standalone VISE Luau
-vise.log("[Grassrivers] 0.5.0 init")
+-- Grassrivers Underground 0.6.0 | standalone VISE Luau
+vise.log("[Grassrivers] 0.6.0 init")
 local N=vise.native or {}
 local call=N.call
 local cooldown,notice,ttl=0,"",0
@@ -144,7 +144,26 @@ local periods={"Jour","Toute heure","Nuit"}
 local buyers={"Cypress","Blackwater"}
 local scene,actor,draft,slot,location,which
 local timer=0
-local function site(n) return state["zone"..n] end
+-- VISE world_poi_catalog.hpp, Leonida 1.0.2.1. These are area centres.
+local function poi(name,x,y,z) return {name=name,x=x,y=y,z=z,area=true} end
+local places={
+    cafe=poi("Grassrivers Cafe & Deli",-2667.2,-4724.9,3),
+    dock=poi("Kingfishers Dock",-3474,-4553,3),
+    centre=poi("Grassrivers Center",-2531.3,-4598.6,2.7),
+    royal=poi("Royal Bay Marina",-4582.9,-3290.2,2.7),
+    marina=poi("Marina Building",-4946.1,-3182.2,3.7),
+    marsh=poi("Marshland Burger Shack",-3585.9,-2911.1,2.7),
+    xero=poi("Xero Gas Grassrivers",-6229.5,-761.2,8.5),
+    garage=poi("Pay 'n' Spray Grassrivers",-6302.8,-665.8,8.6),
+    snack=poi("Chihuahua Hotdogs",-3553.2,-2989.2,1.9),
+}
+local defaults={zone1=places.centre,zone2=places.royal,zone3=places.marsh,zone4=places.xero,
+    buyer1=places.garage,buyer2=places.snack}
+local function point(key)
+    if state[key]~=nil then return state[key] end
+    return defaults[key]
+end
+local function site(n) return point("zone"..n) end
 local function item(n) return state["cargo"..n] or 0 end
 local function rep(n) return state["rep"..n] or 0 end
 local function clamp(n) return math.max(-20,math.min(20,n)) end
@@ -214,6 +233,14 @@ local function readPack()
             num(r.quantite,1,1,3),enum({jour=1,tous=2,nuit=3},r.horaire or "tous"),
             num(r.poids,5,1,10),num(r.prime,100,0,1000),num(r.zone,0,0,10)}
         local entry={key="ext_"..id,c=c,lines=lines,pre=pre,need=need,repeatable=r.repetable}
+        if r.lieu then
+            entry.place=enum(places,r.lieu)
+            assert(not entry.repeatable,"lieu avec repetable")
+        end
+        if r.depart then
+            assert(lines and entry.place and not pre,"depart requiert une note et un lieu")
+            entry.start=enum(places,r.depart)
+        end
         index[id]=entry
         cards[i]=entry
     end
@@ -233,6 +260,19 @@ local function unlocked(v)
     local previous=state["done_"..v.pre]
     return previous~=nil and (not v.need or previous==v.need)
 end
+local function objective()
+    for _,v in ipairs(pack) do
+        if v.place and unlocked(v) then
+            if v.start and not state["found"..v.key] then return v,v.start,true end
+            return v,v.place,false
+        end
+    end
+end
+local function guidance()
+    local v,p,first=objective()
+    if not v then return "Enquete terminee" end
+    return (first and "Note" or periods[v.c[8]]).." / "..p.name
+end
 local function pick(n)
     local pool,total={},0
     local function include(c,key)
@@ -247,7 +287,7 @@ local function pick(n)
         if c and (c[11]==0 or c[11]==n) then include(c,100+a) end
     end
     for _,v in ipairs(pack) do
-        if unlocked(v) and (v.c[11]==0 or v.c[11]==n) then include(v.c,v.key) end
+        if not v.place and unlocked(v) and (v.c[11]==0 or v.c[11]==n) then include(v.c,v.key) end
     end
     if total==0 then return end
     local roll=math.random(total)
@@ -266,6 +306,14 @@ local function visual(wanted,p,model,pos,dt)
         for _,name in ipairs(inviteNatives) do if not N.resolve(name) then return end end
         if not call("STREAMING::IS_MODEL_IN_CDIMAGE","u64->b",model)
             or not call("STREAMING::IS_MODEL_A_PED","u64->b",model) then return end
+        if p.area then
+            if not buffer or not N.resolve("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD") then return end
+            local z,normal=buffer.create(4),buffer.create(16)
+            if not call("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD","v3,buf,buf->b",p.x,p.y,p.z+1.5,z,normal) then return end
+            local ground=buffer.readf32(z,0)
+            if not (math.abs(ground-p.z)<2 and buffer.readf32(normal,8)>0.88) then return end
+            p={x=p.x,y=p.y,z=ground}
+        end
         local dx,dy=p.x-pos.x,p.y-pos.y
         local heading=math.deg(math.atan2 and math.atan2(dx,-dy) or math.atan(dx,-dy))%360
         local req=call("VISE::_CREATE_PED_TRACKED","u64,v3,f32->u32",model,p.x,p.y,p.z+0.1,heading)
@@ -305,7 +353,7 @@ end
 local function nearest(pos)
     local b,d=nil,45
     for n=1,2 do
-        local r=distance(pos,state["buyer"..n])
+        local r=distance(pos,point("buyer"..n))
         if r<d then b,d=n,r end
     end
     return b,d
@@ -318,10 +366,17 @@ function underground.tick(pos,dt,paused)
         return
     end
     local b,d=nearest(pos)
+    local v,target,first=objective()
+    local nearby=distance(pos,target)<38
+    if nearby and scene and not scene.preview and not scene.quest then finish() end
+    if not scene and nearby and not first and fits(v.c) and not paused and timer<=0 then
+        scene={p=target,c=v.c,key=v.key,quest=true,read=v.start~=nil,time=110}
+        log(v.c[1])
+    end
     if scene then
         if not paused then scene.time=scene.time-dt end
         if scene.time<=0 or distance(pos,scene.p)>70 then finish() end
-    elseif timer<=0 and not paused and d>6 and (state.nextEvent or 0)<=state.hours then
+    elseif not nearby and timer<=0 and not paused and d>6 and (state.nextEvent or 0)<=state.hours then
         timer=8
         for n=1,10 do
             local p=site(n)
@@ -336,7 +391,7 @@ function underground.tick(pos,dt,paused)
         end
     end
     if scene then drawActor(scene,scene.p,models[scene.c[5]],pos,dt)
-    elseif b then drawActor(b,state["buyer"..b],models[b+1],pos,dt)
+    elseif b then drawActor(b,point("buyer"..b),models[b+1],pos,dt)
     else drawActor(nil,nil,nil,pos,dt) end
 end
 function underground.unload()
@@ -358,10 +413,13 @@ local function resolve(s,choice)
     elseif choice==2 then
         patch.locals=clamp((state.locals or 0)+2)
         local amount=c[10]+5*math.max(0,state.locals or 0)
-        if pay(amount,patch) then finish() end
+        if pay(amount,patch) then finish() if s.quest then timer=0 log(guidance()) end end
         return
     end
-    if change(patch) then finish() log(result) end
+    if change(patch) then
+        finish()
+        if s.quest and choice~=3 then timer=0 log(guidance()) else log(result) end
+    end
 end
 -- Editable note examples, indexed by story number. A saved note overrides these.
 local examples={
@@ -390,7 +448,19 @@ end
 local deal
 function underground.context(pos,h)
     local s=scene
-    if s and distance(pos,s.p)<5 then
+    local v,dest,first=objective()
+    if not state.offlineEvents and not s and distance(pos,dest)<20 then
+        if first then
+            return "Un ticket tache de sang",{"Lire la note","GPS du cafe"},{function()
+                reader(v.key,v.lines,v.c[1],"world",h,false)
+                if state["found"..v.key] then log(guidance()) end
+            end,function() gps(dest) end}
+        elseif not fits(v.c) then
+            return v.c[8]==3 and "Revenir entre 19 h et 6 h" or "Revenir entre 6 h et 19 h",
+                {"Voir le lieu"},{function() gps(dest) end}
+        end
+    end
+    if s and distance(pos,s.p)<(s.p.area and 20 or 5) then
         deal=nil
         local id=s.noteId or (byKey[s.key] and s.key) or (s.key>100 and s.key-85 or s.key)
         local lines=noteLines(id)
@@ -411,7 +481,8 @@ function underground.context(pos,h)
         end
     end
     local b,d=nearest(pos)
-    if state.offlineEvents or not b or d>=3 then deal=nil return end
+    local bp=b and point("buyer"..b)
+    if state.offlineEvents or not bp or d>=(bp.area and 18 or 3) then deal=nil return end
     if not deal or deal.b~=b then deal={b=b,j=1} end
     local j=deal.j
     local value=price(b,j)
@@ -446,9 +517,15 @@ function underground.menu(stage,h,pos,add,go,leave)
         add(state.offlineEvents and "Activer les rencontres" or "Suspendre les rencontres",function()
             change({offlineEvents=not state.offlineEvents}) go("ug")
         end)
+        local _,dest=objective()
+        if dest then add("GPS : "..guidance(),function() gps(dest) leave() end) end
+        for n,buyer in ipairs(buyers) do
+            local spot=point("buyer"..n)
+            if spot then add("GPS "..buyer.." / "..(spot.name or "Perso"),function() gps(spot) leave() end) end
+        end
         add("Scenarios externes ("..#pack..")",function() packPage=1 go("external") end)
         if scene then add("GPS : "..scene.c[1],function() gps(scene.p) leave() end) end
-        return "Grassrivers Underground","Habitants : "..(state.locals or 0),"Commencer par Zones et receleurs"
+        return "Grassrivers Underground","Habitants : "..(state.locals or 0),dest and guidance() or "Zones et receleurs"
     elseif stage=="external" then
         local pages=math.max(1,math.ceil(#pack/9))
         if #pack==0 then add("Aucun fichier valide / vise.log",function() go("ug") end) end
@@ -546,20 +623,29 @@ function underground.menu(stage,h,pos,add,go,leave)
             add(name.." x"..item(n).."  /  $"..price(1,n).." - $"..price(2,n),function() go("ug") end)
         end
         for b,name in ipairs(buyers) do
-            add(name.." : "..rep(b).." / GPS",function() gps(state["buyer"..b]) leave() end)
+            add(name.." : "..rep(b).." / GPS",function() gps(point("buyer"..b)) leave() end)
         end
         add("Habitants : "..(state.locals or 0),function() go("ug") end)
         return "Inventaire","Prix Cypress / Blackwater","Vente sur place uniquement"
     elseif stage=="map" or stage=="placeUG" then
         local key=location<=10 and "zone"..location or "buyer"..(location-10)
+        local chosen=point(key)
         local name=location<=10 and "Zone "..location or buyers[location-10]
         if stage=="placeUG" then
             add("Annuler",function() go("map") end)
-            add((which=="remove" and "Effacer " or "Placer ici : ")..name,function()
+            add((which=="restore" and "Retablir " or which=="remove" and "Effacer " or "Placer ici : ")..name,function()
+                if which=="restore" then
+                    if not state.pending then
+                        local d=copy(state)
+                        d[key]=nil
+                        if save(d) then finish() deal=nil go("map") end
+                    end
+                    return
+                end
                 if which~="remove" then
                     for a=1,12 do
                         local k=a<=10 and "zone"..a or "buyer"..(a-10)
-                        if key~=k and distance(pos,state[k])<12 then log("Espacer les sites de 12 m") return end
+                        if key~=k and distance(pos,point(k))<12 then log("Espacer les sites de 12 m") return end
                     end
                 end
                 local value=false
@@ -569,13 +655,16 @@ function underground.menu(stage,h,pos,add,go,leave)
         else
             add("Zone suivante : "..(location%10+1),function() location=location%10+1 go("map") end)
             for b,label in ipairs(buyers) do add("Receleur : "..label,function() location=10+b go("map") end) end
-            add((state[key] and "Deplacer " or "Placer ")..name,function() which="set" go("placeUG") end)
-            if state[key] then
-                add("GPS : "..name,function() gps(state[key]) leave() end)
+            add((chosen and "Deplacer " or "Placer ")..name,function() which="set" go("placeUG") end)
+            if defaults[key] and state[key]~=nil then
+                add("Retablir le lieu initial",function() which="restore" go("placeUG") end)
+            end
+            if chosen then
+                add("GPS : "..name,function() gps(chosen) leave() end)
                 add("Supprimer "..name,function() which="remove" go("placeUG") end)
             end
         end
-        return name,state[key] and "Enregistre" or "Non place","Sur un sol plat et sec, hors des maisons"
+        return name,chosen and (chosen.name or "Enregistre") or "Non place","Sur un sol plat et sec, hors des maisons"
     elseif stage=="slots" then
         for n=1,10 do
             local c=state["story"..n]
@@ -781,7 +870,7 @@ local function browse(h,pos,event,index,reason,dt)
     end
     local title,detail,hint
     if reason then
-        title,detail,hint="Grassrivers 0.5.0",reason,"Diagnostic : vise.log"
+        title,detail,hint="Grassrivers 0.6.0",reason,"Diagnostic : vise.log"
         add(reason,hide)
         add("Fermer",hide)
     else
@@ -934,7 +1023,7 @@ local function tick(dt)
     if h and not reason then
         if not started then
             started=true
-            log("Grassrivers 0.5.0 | F11 / P / L1 + droite | F10 secours")
+            log("Grassrivers 0.6.0 | F11 / P / L1 + droite | F10 secours")
         end
         local good,err=pcall(clock)
         if not good and clockError~=err then clockError=err log("Horloge : "..tostring(err)) end
@@ -963,7 +1052,7 @@ local function tick(dt)
             dispatch(h,dt,title,labels,actions)
         elseif welcome>0 and not state.zone1 then
             welcome=welcome-dt
-            dispatch(h,dt,"Grassrivers 0.5.0",{"Ouvrir Underground","Ignorer"},{
+            dispatch(h,dt,"Grassrivers 0.6.0",{"Ouvrir Underground","Ignorer"},{
                 function()
                     welcome=0
                     forced=true
@@ -989,4 +1078,4 @@ if vise.on_unload then
         if reason~="shutdown" and N.available and N.available() then pcall(underground.unload) end
     end)
 end
-vise.log("[Grassrivers] 0.5.0 ready | F11 / F10 / P")
+vise.log("[Grassrivers] 0.6.0 ready | F11 / F10 / P")
